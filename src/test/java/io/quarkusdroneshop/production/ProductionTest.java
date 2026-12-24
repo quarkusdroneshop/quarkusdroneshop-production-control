@@ -37,7 +37,8 @@ public class ProductionTest {
         public Map<String, String> getConfigOverrides() {
             Map<String, String> config = new HashMap<>();
             config.putAll(TestingConnector.switchIncomingChannelsToTesting("production-order", "work-order-reply",
-                    "process-progress", "equipment-status", "warehouse-stock"));
+                    "process-progress", "equipment-status", "warehouse-stock",
+                    "parts-stock", "component-stock"));
             config.putAll(TestingConnector.switchOutgoingChannelsToTesting("out-json", "out-avro"));
             return config;
         }
@@ -306,6 +307,36 @@ public class ProductionTest {
 
     private static Approval pending() {
         return QuarkusTransaction.requiringNew().call(() -> Approval.find("decision is null").firstResult());
+    }
+
+    @Inject
+    StockBoard stockBoard;
+
+    @Test
+    @TestSecurity(user = "op", roles = "operator")
+    void matrixShowsCompatibilityAndStock() {
+        Schema schema = new Schema.Parser().parse(
+                "{\"type\":\"record\",\"name\":\"S\",\"fields\":[{\"name\":\"partId\",\"type\":\"string\"},"
+                        + "{\"name\":\"quantity\",\"type\":\"int\"}]}");
+        GenericData.Record record = new GenericData.Record(schema);
+        record.put("partId", "CAMERA_4K");
+        record.put("quantity", 42);
+        stockBoard.part(record);
+
+        given().get("/admin/matrix").then().statusCode(200)
+                .body(containsString("CAMERA_4K"))
+                .body(containsString(">42</td>"));
+    }
+
+    @Test
+    void compatibilityFollowsBaseRules() {
+        Map<String, String> base = Map.of("size", "S", "payload", "150", "item", "QDC_A101");
+        assertEquals(Compatibility.Mark.OK, Compatibility.mark(base, Map.of(), List.of("BASE.size=S|M")));
+        assertEquals(Compatibility.Mark.NG, Compatibility.mark(base, Map.of(), List.of("BASE.size=L")));
+        assertEquals(Compatibility.Mark.NG, Compatibility.mark(base, Map.of("weight", "200"),
+                List.of("sum(CAMERA,SENSOR).weight<=BASE.payload")));
+        assertEquals(Compatibility.Mark.CONDITIONAL,
+                Compatibility.mark(base, Map.of(), List.of("BASE.size=S", "MOTOR.power=low")));
     }
 
     private TestOutgoing<Object> sink() {

@@ -27,6 +27,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -47,6 +48,61 @@ public class AdminResource {
 
     @Inject
     ObjectMapper mapper;
+
+    @Inject
+    Template matrix;
+
+    @Inject
+    StockBoard stockBoard;
+
+    public record Machine(String partId, String item, String stock) {
+    }
+
+    public record Row(String partId, String name, String category, String stock, String conditions,
+                      List<String> marks) {
+    }
+
+    /** 機材と部品の対応表と、在庫の残数。 */
+    @GET
+    @Path("admin/matrix")
+    @Produces(MediaType.TEXT_HTML)
+    public String matrixPage() {
+        return QuarkusTransaction.requiringNew().call(() -> {
+            List<Part> all = Part.list("order by category, partId");
+            List<Part> bases = all.stream().filter(p -> "BASE".equals(p.category))
+                    .sorted(Comparator.comparing((Part p) -> p.partId)).toList();
+            List<Machine> machines = bases.stream().map(base -> {
+                String item = strings(base).getOrDefault("item", base.partId);
+                return new Machine(base.partId, item, count(stockBoard.machine(item)));
+            }).toList();
+            List<Row> rows = all.stream()
+                    .filter(p -> p.active && !List.of("BASE", "FEE", "COLOR").contains(p.category))
+                    .map(part -> {
+                        List<String> requires = list(part.requires);
+                        List<String> marks = bases.stream()
+                                .map(base -> Compatibility.mark(strings(base), strings(part), requires).label)
+                                .toList();
+                        return new Row(part.partId, part.name, part.category,
+                                count(stockBoard.part(part.partId)),
+                                String.join(" / ", Compatibility.others(requires)), marks);
+                    }).toList();
+            return matrix.data("machines", machines).data("rows", rows).render();
+        });
+    }
+
+    private static String count(Long quantity) {
+        return quantity == null ? "―" : quantity.toString();
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, String> strings(Part part) {
+        return mapper.readValue(part.attributes, Map.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> list(String json) {
+        return mapper.readValue(json, List.class);
+    }
 
     @SuppressWarnings("unchecked")
     @GET
