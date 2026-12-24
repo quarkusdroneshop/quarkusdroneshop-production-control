@@ -4,7 +4,7 @@
 
 | 向き | トピック |
 | --- | --- |
-| 受信 | `cmd-production-order`、`cmd-work-order-reply`、`dataproduct-process-progress`、`dataproduct-equipment-status`、`dataproduct-warehouse-stock` (それぞれ `.dlq` に退避) |
+| 受信 | `cmd-production-order`、`cmd-work-order-reply`、`dataproduct-process-progress`、`dataproduct-equipment-status`、`dataproduct-warehouse-stock` (それぞれ `.dlq` に退避)、`dataproduct-parts-stock`、`dataproduct-component-stock-quantity` (表示用) |
 | 送信 | `cmd-production-order-reply`、`cmd-work-order`、`dataproduct-delivery-estimate`、`dataproduct-parts-catalog`、`dataproduct-production-plan`、`dataproduct-production-result` |
 
 - スキーマは `src/main/resources/avro/`。アプリは登録しません。先に Apicurio に登録してください。
@@ -14,6 +14,9 @@
 - 在庫は、工場が公開する `dataproduct-warehouse-stock` で分かります。届くまでは、すべて在庫切れになります。
 - 特急: 通常の注文には、計画の終了に余裕 (`production.promise-margin`、既定 60 秒) を足した回答納期を付けます。特急は、どの注文も回答納期を超えない範囲で、前に割り込みます。通常より早くならないときは、特急を選べません。
 - 部品カタログ: ベースの製品とオプション部品を持ちます。付けられるかどうかは、部品ごとの条件 (`requires`) で表します。`BASE.size=M|L`、`BASE.item=QDC_A105_Pro02`、`sum(CAMERA,SENSOR).weight<=BASE.payload`、`has(CAMERA)` の形です。画面 `/admin` で 1 行に 1 条件で編集できます。
+- 画面 `/admin/matrix`: 機材と部品の対応 (○/△/×) と、バックオフィス (inventory) の残数を表示します。残数は表示だけで、部品の引き当てはしません。
+- 外装色は区分 `COLOR` の部品です。仕上げだけを変え、工場のワークの色は系列で決まります。
+- 環境変数: `KAFKA_BOOTSTRAP_URLS`、`APICURIO_REGISTRY_URL`、`PGSQL_URL`、`PGSQL_USER`、`PGSQL_PASS`、`OIDC_ENABLED`、`OIDC_AUTH_SERVER_URL`、`OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET`。
 - 模擬の製造ライン (F-19) と `dataproduct-order-events` の取り込みは、まだありません。
 
 ```bash
