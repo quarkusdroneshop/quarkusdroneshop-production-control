@@ -19,12 +19,13 @@
 <h1>設備</h1>
 <ul>{#for e in equipment}<li>{e.station}: {e.state} {e.errorCode ?: ''}</li>{/for}</ul>
 <h1>部品カタログ</h1>
-{#for p in parts}
-<form method="post" action="/admin/parts/{p.partId}">
-  <p>{p.partId} ({p.series})
-    価格 <input name="price" value="{p.price}" size="8">
-    追加秒 <input name="extraSeconds" value="{p.extraSeconds}" size="4">
-    <label><input type="checkbox" name="active" {#if p.active}checked{/if}>有効</label>
+{#for row in parts}
+<form method="post" action="/admin/parts/{row.get('part').partId}">
+  <p>{row.get('part').partId} ({row.get('part').series} / {row.get('part').category})
+    価格 <input name="price" value="{row.get('part').price}" size="8">
+    追加秒 <input name="extraSeconds" value="{row.get('part').extraSeconds}" size="4">
+    <label><input type="checkbox" name="active" {#if row.get('part').active}checked{/if}>有効</label>
+    条件 (1 行に 1 つ) <textarea name="requires" rows="2" cols="40">{row.get('conditions')}</textarea>
     <button>更新して公開</button></p>
 </form>
 {/for}

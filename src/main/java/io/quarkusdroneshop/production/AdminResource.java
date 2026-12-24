@@ -22,11 +22,13 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** 承認画面と、部品カタログの更新。operator ロールが必要。 */
@@ -43,9 +45,10 @@ public class AdminResource {
     @Inject
     Template admin;
 
-    public record PartUpdate(BigDecimal price, int extraSeconds, boolean active) {
-    }
+    @Inject
+    ObjectMapper mapper;
 
+    @SuppressWarnings("unchecked")
     @GET
     @Path("admin")
     @Produces(MediaType.TEXT_HTML)
@@ -54,7 +57,10 @@ public class AdminResource {
             TemplateInstance page = admin
                     .data("approvals", Approval.list("decision is null order by createdAt"))
                     .data("equipment", Equipment.list("order by station"))
-                    .data("parts", Part.list("order by partId"));
+                    .data("parts", Part.<Part>list("order by partId").stream()
+                            .map(p -> Map.of("part", p, "conditions",
+                                    String.join("\n", (List<String>) mapper.readValue(p.requires, List.class))))
+                            .toList());
             return page.render();
         });
     }
@@ -74,9 +80,12 @@ public class AdminResource {
     @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
     public Response editPart(@PathParam("partId") String partId, @FormParam("price") BigDecimal price,
                              @FormParam("extraSeconds") int extraSeconds, @FormParam("active") String active,
+                             @FormParam("requires") String requires,
                              @HeaderParam("Sec-Fetch-Site") String site) {
         sameOrigin(site);
-        run(() -> engine.updatePart(partId, price, extraSeconds, active != null, Instant.now()));
+        run(() -> engine.updatePart(partId, new PartChange(null, null, null, price, extraSeconds, active != null,
+                null, requires == null ? null : requires.lines().map(String::trim).filter(l -> !l.isEmpty()).toList()),
+                Instant.now()));
         return back();
     }
 
@@ -90,10 +99,10 @@ public class AdminResource {
     @PUT
     @Path("api/parts/{partId}")
     @Consumes(MediaType.APPLICATION_JSON)
-    public void updatePart(@PathParam("partId") String partId, PartUpdate update,
+    public void updatePart(@PathParam("partId") String partId, PartChange update,
                            @HeaderParam("Sec-Fetch-Site") String site) {
         sameOrigin(site);
-        run(() -> engine.updatePart(partId, update.price(), update.extraSeconds(), update.active(), Instant.now()));
+        run(() -> engine.updatePart(partId, update, Instant.now()));
     }
 
     private void run(Runnable action) {

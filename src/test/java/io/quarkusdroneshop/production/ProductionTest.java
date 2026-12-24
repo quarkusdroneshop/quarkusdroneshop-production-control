@@ -111,6 +111,29 @@ public class ProductionTest {
     }
 
     @Test
+    void expressOvertakesOnlyWithinTheMargin() {
+        for (int i = 3; i <= 9; i++) {
+            slot("C" + i, "WHITE");
+        }
+        order("o1", "QDC_A101", "QDC_A101", "QDC_A101");
+        Map<String, Object> express = command("o2", null, "QDC_A101");
+        express.put("deliveryOption", "EXPRESS");
+        engine.order(express, now);
+        // 余裕の範囲なので、待ちの 3 件の前に入る
+        assertEquals("o2", works().get(0).orderId);
+        for (WorkOrder work : works()) {
+            assertFalse(work.plannedEndAt.isAfter(work.dueBy));
+        }
+        engine.estimates(now);
+        relay.flush();
+        GenericRecord one = sent("dataproduct-delivery-estimate").stream()
+                .filter(e -> (Integer) e.get("whiteQty") == 1 && (Integer) e.get("redQty") == 0)
+                .reduce((a, b) -> b).orElseThrow();
+        assertEquals(true, one.get("expressAvailable"));
+        assertTrue((Long) one.get("expressDueAt") < (Long) one.get("earliestDueAt"));
+    }
+
+    @Test
     void workOrderIsSentResentAndCompleted() {
         order("o1", "QDC_A101");
         engine.tick(now);

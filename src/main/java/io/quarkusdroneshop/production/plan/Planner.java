@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 受付順の計画。入力だけで決まる関数で、段階 2、3 はここを差し替える。
@@ -61,6 +63,44 @@ public final class Planner {
             planned.add(new Planned(job.id(), first == null ? now : first, ready));
         }
         return new Result(planned, slots);
+    }
+
+    /**
+     * 特急の指図 group を、待ちの指図 waiting のできるだけ前に入れる。
+     * どの指図の完了予定も、限度 limit (過ぎているものは今の予定) より遅くしない位置を選ぶ。
+     * 前の特急は追い越さない。入れられる位置がなければ末尾。
+     *
+     * @param fixed 指示済みか実行中の指図。順番は変えない
+     * @param expressCount waiting の先頭から続く特急の数
+     * @return waiting に group を入れた順番
+     */
+    public static List<Job> insertExpress(List<Job> fixed, List<Job> waiting, int expressCount, List<Job> group,
+                                          Map<String, Instant> limit, long[] durationsMs, Instant now) {
+        Map<String, Instant> current = ends(concat(fixed, waiting), durationsMs, now);
+        for (int at = expressCount; at < waiting.size(); at++) {
+            List<Job> order = new ArrayList<>(waiting);
+            order.addAll(at, group);
+            Map<String, Instant> ends = ends(concat(fixed, order), durationsMs, now);
+            boolean ok = current.entrySet().stream().allMatch(e -> {
+                Instant due = limit.get(e.getKey());
+                Instant max = due == null || due.isBefore(e.getValue()) ? e.getValue() : due;
+                return !ends.get(e.getKey()).isAfter(max);
+            });
+            if (ok) {
+                return order;
+            }
+        }
+        return concat(waiting, group);
+    }
+
+    private static List<Job> concat(List<Job> a, List<Job> b) {
+        List<Job> all = new ArrayList<>(a);
+        all.addAll(b);
+        return all;
+    }
+
+    private static Map<String, Instant> ends(List<Job> jobs, long[] durationsMs, Instant now) {
+        return plan(jobs, durationsMs, now).jobs().stream().collect(Collectors.toMap(Planned::id, Planned::end));
     }
 
     private static boolean started(Job job) {

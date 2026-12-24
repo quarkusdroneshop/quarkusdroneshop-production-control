@@ -12,7 +12,9 @@
 - 画面 `/admin` (判断待ち、部品カタログ) と API `/api/parts` は、Keycloak の `operator` ロールが必要です。`OIDC_ENABLED=true` にしないと、すべて拒否します。
 - レプリカは 1 の前提です。
 - 在庫は、工場が公開する `dataproduct-warehouse-stock` で分かります。届くまでは、すべて在庫切れになります。
-- 段階 1 の範囲: 通常納期だけ。模擬の製造ライン (F-19) と `dataproduct-order-events` の取り込みは、まだありません。
+- 特急: 通常の注文には、計画の終了に余裕 (`production.promise-margin`、既定 60 秒) を足した回答納期を付けます。特急は、どの注文も回答納期を超えない範囲で、前に割り込みます。通常より早くならないときは、特急を選べません。
+- 部品カタログ: ベースの製品とオプション部品を持ちます。付けられるかどうかは、部品ごとの条件 (`requires`) で表します。`BASE.size=M|L`、`BASE.item=QDC_A105_Pro02`、`sum(CAMERA,SENSOR).weight<=BASE.payload`、`has(CAMERA)` の形です。画面 `/admin` で 1 行に 1 条件で編集できます。
+- 模擬の製造ライン (F-19) と `dataproduct-order-events` の取り込みは、まだありません。
 
 ```bash
 ./mvnw test

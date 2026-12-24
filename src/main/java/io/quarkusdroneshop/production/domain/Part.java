@@ -22,4 +22,8 @@ public class Part extends PanacheEntityBase {
     public int extraSeconds;
     public boolean active;
     public long version;
+    /** JSON のオブジェクト (値は文字列) */
+    public String attributes = "{}";
+    /** JSON の配列。組み合わせの条件 */
+    public String requires = "[]";
 }

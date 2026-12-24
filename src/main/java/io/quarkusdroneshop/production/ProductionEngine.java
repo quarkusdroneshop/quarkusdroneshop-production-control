@@ -16,8 +16,8 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import tools.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -42,8 +42,15 @@ public class ProductionEngine {
     @Inject
     Publisher publisher;
 
+    @Inject
+    ObjectMapper mapper;
+
     @ConfigProperty(name = "production.durations-ms")
     List<Long> durations;
+
+    /** 通常の注文の確定納期に持たせる余裕。特急はこの範囲で追い越せる。 */
+    @ConfigProperty(name = "production.promise-margin")
+    Duration promiseMargin;
 
     @ConfigProperty(name = "production.resend-after")
     Duration resendAfter;
@@ -60,6 +67,9 @@ public class ProductionEngine {
             ProductionOrder order = ProductionOrder.findById(orderId);
             if (order == null) {
                 order = accept(orderId, command, now);
+                if ("EXPRESS".equals(order.deliveryOption)) {
+                    expedite(orderId, now);
+                }
                 replan(now);
                 publishEstimates(now);
             }
@@ -75,6 +85,9 @@ public class ProductionEngine {
         Long promised = (Long) command.get("promisedDueAt");
         order.promisedDueAt = promised == null ? null : Instant.ofEpochMilli(promised);
         order.deliveryOption = String.valueOf(command.get("deliveryOption"));
+        order.result = "ACCEPTED";
+        order.rejectedLines = "";
+        order.persist();
         List<String> rejected = new ArrayList<>();
         for (Map<String, Object> line : (List<Map<String, Object>>) command.get("lines")) {
             String lineItemId = text(line, "lineItemId");
@@ -94,8 +107,42 @@ public class ProductionEngine {
         }
         order.result = rejected.isEmpty() ? "ACCEPTED" : "REJECTED";
         order.rejectedLines = String.join(",", rejected);
-        order.persist();
         return order;
+    }
+
+    /** この注文の指図を、他の確定納期を超えない範囲で前に入れる。順番は seq の入れ替えで表す。 */
+    private void expedite(String orderId, Instant now) {
+        List<WorkOrder> open = WorkOrder.list("state in ?1 order by seq", OPEN);
+        List<WorkOrder> waiting = open.stream()
+                .filter(w -> "PLANNED".equals(w.state) && !w.orderId.equals(orderId)).toList();
+        List<WorkOrder> group = open.stream().filter(w -> w.orderId.equals(orderId)).toList();
+        List<WorkOrder> movable = new ArrayList<>(waiting);
+        movable.addAll(group);
+        List<Long> numbers = movable.stream().map(w -> w.seq).sorted().toList();
+        List<Planner.Job> ordered = Planner.insertExpress(
+                open.stream().filter(w -> !"PLANNED".equals(w.state)).map(ProductionEngine::job).toList(),
+                waiting.stream().map(ProductionEngine::job).toList(),
+                (int) waiting.stream().takeWhile(w -> w.express).count(),
+                group.stream().map(ProductionEngine::job).toList(),
+                limits(open), durationsMs(), now);
+        for (int i = 0; i < ordered.size(); i++) {
+            WorkOrder work = WorkOrder.findById(ordered.get(i).id());
+            work.seq = numbers.get(i);
+        }
+    }
+
+    private static Planner.Job job(WorkOrder w) {
+        return new Planner.Job(w.workOrderId, w.extraSeconds, w.stepsDone, w.stepStartedAt);
+    }
+
+    private static Map<String, Instant> limits(List<WorkOrder> works) {
+        Map<String, Instant> limits = new LinkedHashMap<>();
+        works.stream().filter(w -> w.dueBy != null).forEach(w -> limits.put(w.workOrderId, w.dueBy));
+        return limits;
+    }
+
+    private long[] durationsMs() {
+        return durations.stream().mapToLong(Long::longValue).toArray();
     }
 
     private void reply(ProductionOrder order) {
@@ -125,6 +172,8 @@ public class ProductionEngine {
         work.attempt = attempt;
         work.state = "PLANNED";
         work.allocated = true;
+        ProductionOrder order = ProductionOrder.findById(orderId);
+        work.express = order != null && "EXPRESS".equals(order.deliveryOption);
         work.persist();
         return work;
     }
@@ -336,20 +385,34 @@ public class ProductionEngine {
 
     // ---- 部品カタログ ----
 
-    public synchronized void updatePart(String partId, BigDecimal price, int extraSeconds, boolean active,
-                                        Instant now) {
+    public synchronized void updatePart(String partId, PartChange change, Instant now) {
         tx(() -> {
             Part part = Part.findById(partId);
-            if (part == null) {
-                throw new IllegalArgumentException("部品がありません: " + partId);
+            boolean added = part == null;
+            if (added) {
+                if (change.name() == null || change.category() == null || change.series() == null) {
+                    throw new IllegalArgumentException("新しい部品には name、category、series が必要です: " + partId);
+                }
+                part = new Part();
+                part.partId = partId;
             }
-            if (price == null || price.signum() < 0 || extraSeconds < 0 || extraSeconds > 590) {
+            if (change.price() == null || change.price().signum() < 0 || change.extraSeconds() < 0
+                    || change.extraSeconds() > 590) {
                 throw new IllegalArgumentException("価格は 0 以上、追加時間は 0 から 590 秒です");
             }
-            part.price = price;
-            part.extraSeconds = extraSeconds;
-            part.active = active;
+            part.name = change.name() == null ? part.name : change.name();
+            part.category = change.category() == null ? part.category : change.category();
+            part.series = change.series() == null ? part.series : change.series();
+            part.price = change.price();
+            part.extraSeconds = change.extraSeconds();
+            part.active = change.active();
+            part.attributes = change.attributes() == null ? part.attributes
+                    : mapper.writeValueAsString(change.attributes());
+            part.requires = change.requires() == null ? part.requires : mapper.writeValueAsString(change.requires());
             part.version++;
+            if (added) {
+                part.persist();
+            }
             publishPart(part);
         });
     }
@@ -362,8 +425,8 @@ public class ProductionEngine {
         message.put("series", part.series);
         message.put("price", part.price.toPlainString());
         message.put("extraSeconds", part.extraSeconds);
-        message.put("attributes", Map.of());
-        message.put("requires", List.of());
+        message.put("attributes", mapper.readValue(part.attributes, Map.class));
+        message.put("requires", mapper.readValue(part.requires, List.class));
         message.put("active", part.active);
         message.put("version", part.version);
         publisher.avro("dataproduct-parts-catalog", part.partId, "part|" + part.partId + "|" + part.version, message);
@@ -373,10 +436,10 @@ public class ProductionEngine {
 
     private Planner.Result plan(List<Planner.Job> extra, Instant now) {
         List<Planner.Job> jobs = new ArrayList<>(WorkOrder.<WorkOrder>list("state in ?1 order by seq", OPEN).stream()
-                .map(w -> new Planner.Job(w.workOrderId, w.extraSeconds, w.stepsDone, w.stepStartedAt))
+                .map(ProductionEngine::job)
                 .toList());
         jobs.addAll(extra);
-        return Planner.plan(jobs, durations.stream().mapToLong(Long::longValue).toArray(), now);
+        return Planner.plan(jobs, durationsMs(), now);
     }
 
     private void replan(Instant now) {
@@ -387,6 +450,10 @@ public class ProductionEngine {
             work.plannedStartAt = planned.start();
             work.plannedEndAt = planned.end();
             work.planVersion = plan.version;
+            if (work.dueBy == null) {
+                ProductionOrder order = ProductionOrder.findById(work.orderId);
+                work.dueBy = order.promisedDueAt != null ? order.promisedDueAt : planned.end().plus(promiseMargin);
+            }
             publishPlan(work, now);
         }
     }
@@ -451,6 +518,21 @@ public class ProductionEngine {
         }
         Map<String, Instant> ends = new LinkedHashMap<>();
         plan(extra, now).jobs().forEach(p -> ends.put(p.id(), p.end()));
+        Map<Integer, Instant> expressEnds = new LinkedHashMap<>();
+        List<WorkOrder> open = WorkOrder.list("state in ?1 order by seq", OPEN);
+        List<WorkOrder> waiting = open.stream().filter(w -> "PLANNED".equals(w.state)).toList();
+        List<Planner.Job> fixed = open.stream().filter(w -> !"PLANNED".equals(w.state))
+                .map(ProductionEngine::job).toList();
+        for (int n = 1; n <= 9; n++) {
+            List<Planner.Job> group = extra.subList(0, n);
+            List<Planner.Job> ordered = new ArrayList<>(fixed);
+            ordered.addAll(Planner.insertExpress(fixed, waiting.stream().map(ProductionEngine::job).toList(),
+                    (int) waiting.stream().takeWhile(w -> w.express).count(), group, limits(open),
+                    durationsMs(), now));
+            expressEnds.put(n, Planner.plan(ordered, durationsMs(), now).jobs().stream()
+                    .filter(p -> p.id().startsWith("estimate-"))
+                    .map(Planner.Planned::end).max(Instant::compareTo).orElseThrow());
+        }
         for (int w = 0; w <= 9; w++) {
             for (int r = 0; w + r <= 9; r++) {
                 if (w + r == 0) {
@@ -463,6 +545,10 @@ public class ProductionEngine {
                 message.put("redQty", r);
                 message.put("acceptable", acceptable);
                 message.put("earliestDueAt", acceptable ? ends.get("estimate-" + (w + r)).toEpochMilli() : null);
+                // 通常より早くならないなら、特急は選べない
+                boolean express = acceptable && expressEnds.get(w + r).isBefore(ends.get("estimate-" + (w + r)));
+                message.put("expressAvailable", express);
+                message.put("expressDueAt", express ? expressEnds.get(w + r).toEpochMilli() : null);
                 message.put("calculatedAt", now.toEpochMilli());
                 message.put("expiresAt", now.plusSeconds(60).toEpochMilli());
                 message.put("planVersion", version);

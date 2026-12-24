@@ -31,6 +31,22 @@
       "default": null
     },
     {
+      "name": "expressAvailable",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "name": "expressDueAt",
+      "type": [
+        "null",
+        {
+          "type": "long",
+          "logicalType": "timestamp-millis"
+        }
+      ],
+      "default": null
+    },
+    {
       "name": "calculatedAt",
       "type": {
         "type": "long",
