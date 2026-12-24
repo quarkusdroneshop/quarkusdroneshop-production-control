@@ -54,6 +54,14 @@
               "name": "extraSeconds",
               "type": "int",
               "default": 0
+            },
+            {
+              "name": "partIds",
+              "type": {
+                "type": "array",
+                "items": "string"
+              },
+              "default": []
             }
           ]
         }

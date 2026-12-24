@@ -45,6 +45,13 @@ public class ProductionEngine {
     @Inject
     ObjectMapper mapper;
 
+    @Inject
+    StockBoard stockBoard;
+
+    /** 機材の在庫がないときの、補充の目安。 */
+    @ConfigProperty(name = "production.machine-restock", defaultValue = "180s")
+    Duration machineRestock;
+
     @ConfigProperty(name = "production.durations-ms")
     List<Long> durations;
 
@@ -103,11 +110,73 @@ public class ProductionEngine {
                 order.reason = order.reason == null ? "OUT_OF_STOCK" : order.reason;
                 continue;
             }
-            newWorkOrder(orderId, lineItemId, color, (Integer) line.get("extraSeconds"), 1);
+            List<String> partIds = line.get("partIds") instanceof List<?> list
+                    ? list.stream().map(Object::toString).toList() : List.of();
+            WorkOrder work = newWorkOrder(orderId, lineItemId, color, (Integer) line.get("extraSeconds"), 1);
+            work.partIds = String.join(",", partIds);
+            work.item = part.attributes == null ? part.partId
+                    : String.valueOf(mapper.readValue(part.attributes, Map.class).getOrDefault("item", part.partId));
+            Duration wait = shortage(work);
+            if (wait.isZero()) {
+                work.holdsParts = true;
+            } else {
+                // 補充待ち。在庫が届いたら tick で列の末尾に入れる
+                work.state = "WAITING";
+                work.plannedStartAt = now.plus(wait);
+                work.plannedEndAt = work.plannedStartAt.plusMillis(total(work));
+                work.planVersion = Plan.<Plan>findById(1).version;
+                publishPlan(work, now);
+            }
         }
         order.result = rejected.isEmpty() ? "ACCEPTED" : "REJECTED";
         order.rejectedLines = String.join(",", rejected);
         return order;
+    }
+
+    /** 足りない部品や機材があれば、補充にかかる目安。なければ 0。届いていない在庫は、あるものとする。 */
+    private Duration shortage(WorkOrder work) {
+        Duration wait = Duration.ZERO;
+        for (String partId : parts(work)) {
+            Long stock = stockBoard.part(partId);
+            if (stock != null && stock - reserved(partId) < 1) {
+                wait = max(wait, Duration.ofSeconds(stockBoard.restockSeconds(partId)));
+            }
+        }
+        Long machines = work.item == null ? null : stockBoard.machine(work.item);
+        if (machines != null && machines < 1) {
+            wait = max(wait, machineRestock);
+        }
+        return wait;
+    }
+
+    /** 引き当てていて、在庫数にまだ反映されていない数。 */
+    private long reserved(String partId) {
+        return WorkOrder.<WorkOrder>list("holdsParts = true").stream()
+                .filter(w -> parts(w).contains(partId) && !stockBoard.applied(partId, w.workOrderId))
+                .count();
+    }
+
+    private static List<String> parts(WorkOrder work) {
+        return work.partIds == null || work.partIds.isEmpty() ? List.of() : List.of(work.partIds.split(","));
+    }
+
+    private static Duration max(Duration a, Duration b) {
+        return a.compareTo(b) >= 0 ? a : b;
+    }
+
+    /** 補充待ちの指図のうち、在庫がそろったものを受付順で列に入れる。 */
+    private boolean releaseWaiting() {
+        boolean released = false;
+        for (WorkOrder work : WorkOrder.<WorkOrder>list("state = 'WAITING' order by seq")) {
+            if (shortage(work).isZero()) {
+                work.holdsParts = true;
+                work.state = "PLANNED";
+                work.seq = WorkOrder.<WorkOrder>listAll().stream().mapToLong(w -> w.seq).max().orElse(0) + 1;
+                work.plannedStartAt = null;
+                released = true;
+            }
+        }
+        return released;
     }
 
     /** この注文の指図を、他の確定納期を超えない範囲で前に入れる。順番は seq の入れ替えで表す。 */
@@ -237,10 +306,31 @@ public class ProductionEngine {
         work.state = good ? "GOOD" : "DEFECT";
         boolean rework = !good && work.attempt == 1 && available(work.color) >= 1;
         if (rework) {
-            newWorkOrder(work.orderId, work.lineItemId, work.color, work.extraSeconds, work.attempt + 1);
+            carry(work, newWorkOrder(work.orderId, work.lineItemId, work.color, work.extraSeconds, work.attempt + 1));
+        }
+        if (good && work.holdsParts && !parts(work).isEmpty()) {
+            consume(work, at);
         }
         publishResult(work, good, rework, good ? null : "COLOR_MISMATCH", at);
         publishPlan(work, now);
+    }
+
+    /** 作り直しの指図に、部品と引き当てを移す。 */
+    private static void carry(WorkOrder from, WorkOrder to) {
+        to.partIds = from.partIds;
+        to.item = from.item;
+        to.holdsParts = from.holdsParts;
+        from.holdsParts = false;
+    }
+
+    private void consume(WorkOrder work, Instant at) {
+        Map<String, Object> command = new LinkedHashMap<>();
+        command.put("orderId", work.orderId);
+        command.put("lineItemId", work.lineItemId);
+        command.put("workOrderId", work.workOrderId);
+        command.put("partIds", parts(work));
+        command.put("occurredAt", at.toEpochMilli());
+        publisher.avro("cmd-parts-consume", work.workOrderId, "cmd-parts|" + work.workOrderId, command);
     }
 
     private void fail(WorkOrder work, String reason, Instant now) {
@@ -290,7 +380,7 @@ public class ProductionEngine {
     /** 開始予定の指図の指示、再送、時間超過の検出。 */
     public synchronized void tick(Instant now) {
         tx(() -> {
-            boolean changed = false;
+            boolean changed = releaseWaiting();
             for (WorkOrder work : WorkOrder.<WorkOrder>list("state in ?1 order by seq", OPEN)) {
                 if ("PLANNED".equals(work.state) && work.plannedStartAt != null
                         && !work.plannedStartAt.isAfter(now.plusSeconds(1))) {
@@ -350,6 +440,7 @@ public class ProductionEngine {
             } else if (!"DELAY".equals(approval.type) && "CANCEL".equals(decision)) {
                 work.state = "CANCELLED";
                 work.allocated = false;
+                work.holdsParts = false;
                 publishResult(work, false, false, "CANCELLED_BY_OPERATOR", now);
                 publishPlan(work, now);
             } else if (!"DELAY".equals(approval.type) && "RETRY".equals(decision)) {
@@ -358,7 +449,8 @@ public class ProductionEngine {
                     throw new IllegalStateException("在庫がありません");
                 }
                 // 同じ番号を送り直すと工場は同じ応答を返すので、新しい指図にする
-                newWorkOrder(work.orderId, work.lineItemId, work.color, work.extraSeconds, work.attempt + 1);
+                carry(work, newWorkOrder(work.orderId, work.lineItemId, work.color, work.extraSeconds,
+                        work.attempt + 1));
                 publishResult(work, false, true, "RETRY_BY_OPERATOR", now);
                 work.state = "CANCELLED";
             } else {

@@ -1,0 +1,37 @@
+{
+  "type": "record",
+  "name": "PartsConsume",
+  "namespace": "io.quarkusdroneshop.commands.partsconsume",
+  "fields": [
+    {
+      "name": "eventId",
+      "type": "string"
+    },
+    {
+      "name": "orderId",
+      "type": "string"
+    },
+    {
+      "name": "lineItemId",
+      "type": "string"
+    },
+    {
+      "name": "workOrderId",
+      "type": "string"
+    },
+    {
+      "name": "partIds",
+      "type": {
+        "type": "array",
+        "items": "string"
+      }
+    },
+    {
+      "name": "occurredAt",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

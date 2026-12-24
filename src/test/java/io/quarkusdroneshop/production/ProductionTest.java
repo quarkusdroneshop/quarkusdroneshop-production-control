@@ -339,6 +339,38 @@ public class ProductionTest {
                 Compatibility.mark(base, Map.of(), List.of("BASE.size=S", "MOTOR.power=low")));
     }
 
+    @Test
+    void outOfStockPartWaitsForRestockThenIsConsumed() {
+        partStock("WAIT_PART", 0);
+        Map<String, Object> command = command("o1", null, "QDC_A101");
+        command.put("lines", List.of(Map.of("lineItemId", "o1-0", "item", "QDC_A101", "extraSeconds", 0,
+                "partIds", List.of("WAIT_PART"))));
+        engine.order(command, now);
+        engine.tick(now.plusSeconds(1));
+        relay.flush();
+        assertEquals("WAITING", works().get(0).state);
+        assertTrue(works().get(0).plannedStartAt.isAfter(now.plusSeconds(100)));
+        assertEquals(0, sent(WORK_ORDER).size());
+
+        partStock("WAIT_PART", 1);
+        engine.tick(now.plusSeconds(2));
+        engine.tick(now.plusSeconds(3));
+        assertTrue(works().get(0).holdsParts);
+        run(works().get(0), "WHITE");
+        assertEquals("GOOD", works().get(0).state);
+        assertEquals(1, sent("cmd-parts-consume").size());
+    }
+
+    private void partStock(String partId, int quantity) {
+        Schema schema = new Schema.Parser().parse(
+                "{\"type\":\"record\",\"name\":\"S\",\"fields\":[{\"name\":\"partId\",\"type\":\"string\"},"
+                        + "{\"name\":\"quantity\",\"type\":\"int\"}]}");
+        GenericData.Record record = new GenericData.Record(schema);
+        record.put("partId", partId);
+        record.put("quantity", quantity);
+        stockBoard.part(record);
+    }
+
     private TestOutgoing<Object> sink() {
         return connector.sink("out-avro");
     }
