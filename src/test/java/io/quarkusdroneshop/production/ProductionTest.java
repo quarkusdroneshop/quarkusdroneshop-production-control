@@ -1,0 +1,290 @@
+package io.quarkusdroneshop.production;
+
+import io.quarkus.narayana.jta.QuarkusTransaction;
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.QuarkusTestProfile;
+import io.quarkus.test.junit.TestProfile;
+import io.quarkus.test.security.TestSecurity;
+import io.quarkusdroneshop.production.domain.*;
+import io.quarkusdroneshop.production.publish.Outbox;
+import io.quarkusdroneshop.production.publish.Relay;
+import io.smallrye.reactive.messaging.kafka.api.OutgoingKafkaRecordMetadata;
+import io.smallrye.reactive.messaging.memory.TestOutgoing;
+import io.smallrye.reactive.messaging.memory.TestingConnector;
+import jakarta.inject.Inject;
+import org.apache.avro.Schema;
+import org.apache.avro.generic.GenericData;
+import org.apache.avro.generic.GenericRecord;
+import org.eclipse.microprofile.reactive.messaging.spi.Connector;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.time.Instant;
+import java.util.*;
+
+import static io.restassured.RestAssured.given;
+import static org.awaitility.Awaitility.await;
+import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.*;
+
+@QuarkusTest
+@TestProfile(ProductionTest.Profile.class)
+public class ProductionTest {
+
+    public static class Profile implements QuarkusTestProfile {
+        @Override
+        public Map<String, String> getConfigOverrides() {
+            Map<String, String> config = new HashMap<>();
+            config.putAll(TestingConnector.switchIncomingChannelsToTesting("production-order", "work-order-reply",
+                    "process-progress", "equipment-status", "warehouse-stock"));
+            config.putAll(TestingConnector.switchOutgoingChannelsToTesting("out-json", "out-avro"));
+            return config;
+        }
+    }
+
+    static final String PLAN = "dataproduct-production-plan";
+    static final String RESULT = "dataproduct-production-result";
+    static final String WORK_ORDER = "cmd-work-order";
+
+    @Inject
+    ProductionEngine engine;
+
+    @Inject
+    Relay relay;
+
+    @Inject
+    @Connector("smallrye-testing")
+    TestingConnector connector;
+
+    Instant now = Instant.parse("2026-12-24T00:00:00Z");
+
+    @BeforeEach
+    void clean() {
+        QuarkusTransaction.requiringNew().run(() -> {
+            Approval.deleteAll();
+            WorkOrder.deleteAll();
+            ProductionOrder.deleteAll();
+            Stock.deleteAll();
+            ProcessedEvent.deleteAll();
+            Outbox.deleteAll();
+        });
+        // 白 2、赤 1
+        slot("A1", "WHITE");
+        slot("A2", "WHITE");
+        slot("B1", "RED");
+        sink().clear();
+    }
+
+    @Test
+    void stockIsNotAllocatedTwiceAndTheSameOrderGetsTheSameReply() {
+        order("o1", "QDC_A101", "QDC_A102", "QDC_A103");
+        order("o1", "QDC_A101", "QDC_A102", "QDC_A103");
+        relay.flush();
+
+        List<GenericRecord> replies = sent("cmd-production-order-reply");
+        assertEquals(2, replies.size());
+        assertEquals("REJECTED", replies.get(0).get("result").toString());
+        assertEquals("OUT_OF_STOCK", replies.get(0).get("reason").toString());
+        assertEquals(1, ((List<?>) replies.get(0).get("rejectedLineItemIds")).size());
+        assertEquals(replies.get(0).get("eventId"), replies.get(1).get("eventId"));
+        assertEquals(2, works().size());
+        assertEquals(2, sent(PLAN).size());
+    }
+
+    @Test
+    void estimatesCoverAllCombinations() {
+        engine.estimates(now);
+        relay.flush();
+
+        List<GenericRecord> estimates = sent("dataproduct-delivery-estimate");
+        assertEquals(54, estimates.size());
+        assertEquals(5, estimates.stream().filter(e -> (Boolean) e.get("acceptable")).count());
+    }
+
+    @Test
+    void workOrderIsSentResentAndCompleted() {
+        order("o1", "QDC_A101");
+        engine.tick(now);
+        engine.tick(now.plusSeconds(30));
+        engine.tick(now.plusSeconds(61));
+        relay.flush();
+        assertEquals(2, sent(WORK_ORDER).size());
+
+        run(works().get(0), "WHITE");
+        assertEquals("GOOD", works().get(0).state);
+        assertEquals(1, sent(RESULT).get(0).get("goodQty"));
+        assertEquals("GOOD", sent(PLAN).get(sent(PLAN).size() - 1).get("status").toString());
+    }
+
+    @Test
+    void wrongColorIsReworkedOnceThenCancelled() {
+        slot("A3", "WHITE");
+        order("o1", "QDC_A101");
+        run(works().get(0), "BLUE");
+        assertEquals(true, sent(RESULT).get(0).get("reworkPlanned"));
+        assertEquals(2, works().get(1).attempt);
+
+        run(works().get(1), "BLUE");
+        assertEquals(false, sent(RESULT).get(1).get("reworkPlanned"));
+        assertEquals(2, works().size());
+    }
+
+    @Test
+    void failureAndRejectionWaitForTheOperator() {
+        order("o1", "QDC_A101");
+        engine.tick(now);
+        progress(works().get(0), "RETRIEVE", "FAILED", null);
+        assertEquals("FAILED", works().get(0).state);
+        engine.decide(pending().id, "RETRY", now);
+        assertEquals(2, works().get(1).attempt);
+
+        engine.tick(now.plusSeconds(1));
+        engine.workOrderReply(Map.of("eventId", "r1", "workOrderId", works().get(1).workOrderId,
+                "result", "REJECTED", "reason", "RANGE"), now);
+        assertEquals("QUARANTINE", pending().type);
+        engine.decide(pending().id, "CANCEL", now);
+        relay.flush();
+
+        assertEquals("CANCELLED", works().get(1).state);
+        assertEquals(false, sent(RESULT).get(sent(RESULT).size() - 1).get("reworkPlanned"));
+    }
+
+    @Test
+    void waitingForAStationIsNotATimeout() {
+        for (int i = 3; i <= 9; i++) {
+            slot("C" + i, "WHITE");
+        }
+        order("o1", "QDC_A101", "QDC_A101", "QDC_A101", "QDC_A101", "QDC_A101", "QDC_A101", "QDC_A101",
+                "QDC_A101", "QDC_A101");
+        engine.tick(now.plusSeconds(60));
+        WorkOrder last = works().get(8);
+        engine.tick(now.plusSeconds(60));
+        for (WorkOrder work : works()) {
+            if (work.state.equals("RELEASED")) {
+                progress(work, "RETRIEVE", "STARTED", null);
+                // 予定どおりの完了時刻の直後は、まだ超過ではない
+                engine.tick(work.plannedEndAt.plusSeconds(1));
+            }
+        }
+        assertEquals(0, QuarkusTransaction.requiringNew().call(() -> Approval.count()));
+        assertNotNull(last);
+    }
+
+    @Test
+    void latePlanIsPublishedOnlyAfterApproval() {
+        engine.order(command("o1", now.toEpochMilli() + 1000, "QDC_A101"), now);
+        relay.flush();
+        assertTrue(sent(PLAN).isEmpty());
+
+        engine.decide(pending().id, "APPROVE", now);
+        relay.flush();
+        assertEquals(1, sent(PLAN).size());
+    }
+
+    @Test
+    void partUpdateIsPublishedAndScreensNeedTheRole() {
+        given().redirects().follow(false).get("/admin").then().statusCode(401);
+        given().contentType("application/json").body("{\"price\":1,\"extraSeconds\":0,\"active\":true}")
+                .put("/api/parts/QDC_A101").then().statusCode(401);
+        assertTrue(sent("dataproduct-parts-catalog").isEmpty());
+    }
+
+    @Test
+    @TestSecurity(user = "op", roles = "operator")
+    void operatorCanUpdateParts() {
+        order("o1", "QDC_A101");
+        engine.tick(now);
+        progress(works().get(0), "RETRIEVE", "FAILED", null);
+        given().get("/admin").then().statusCode(200).body(containsString("FAILURE"));
+        given().header("Sec-Fetch-Site", "cross-site").formParam("price", "1").formParam("extraSeconds", 0)
+                .post("/admin/parts/QDC_A101").then().statusCode(403);
+        given().contentType("application/json").body("{\"price\":140.5,\"extraSeconds\":10,\"active\":true}")
+                .put("/api/parts/QDC_A101").then().statusCode(204);
+
+        GenericRecord part = sent("dataproduct-parts-catalog").get(0);
+        assertEquals(10, part.get("extraSeconds"));
+    }
+
+    @Test
+    void commandArrivesThroughTheChannel() throws IOException {
+        Schema schema = new Schema.Parser().parse(
+                Thread.currentThread().getContextClassLoader().getResourceAsStream("avro/cmd-production-order.avsc"));
+        Schema lineSchema = schema.getField("lines").schema().getElementType();
+        GenericData.Record line = new GenericData.Record(lineSchema);
+        line.put("lineItemId", "l1");
+        line.put("item", "QDC_A105_Pro01");
+        line.put("extraSeconds", 0);
+        GenericData.Record record = new GenericData.Record(schema);
+        record.put("eventId", "e1");
+        record.put("orderId", "o9");
+        record.put("requestedAt", now.toEpochMilli());
+        record.put("deliveryOption", "NORMAL");
+        record.put("lines", List.of(line));
+
+        connector.source("production-order").deliver(record);
+        await().until(() -> !works().isEmpty());
+        assertEquals("RED", works().get(0).color);
+    }
+
+    private void run(WorkOrder work, String detected) {
+        engine.tick(now.plusSeconds(1));
+        for (String process : List.of("RETRIEVE", "TRANSPORT", "PROCESS", "SORT")) {
+            progress(work, process, "STARTED", null);
+            progress(work, process, "COMPLETED", process.equals("SORT") ? detected : null);
+        }
+        relay.flush();
+    }
+
+    private void progress(WorkOrder work, String process, String phase, String color) {
+        Map<String, Object> message = new HashMap<>();
+        message.put("eventId", work.workOrderId + process + phase);
+        message.put("workOrderId", work.workOrderId);
+        message.put("process", process);
+        message.put("phase", phase);
+        message.put("occurredAt", now.toEpochMilli());
+        message.put("detectedColor", color);
+        engine.progress(message, now);
+    }
+
+    private Map<String, Object> command(String orderId, Long promised, String... items) {
+        List<Map<String, Object>> lines = new ArrayList<>();
+        for (String item : items) {
+            lines.add(Map.of("lineItemId", orderId + "-" + lines.size(), "item", item, "extraSeconds", 0));
+        }
+        Map<String, Object> command = new HashMap<>();
+        command.put("orderId", orderId);
+        command.put("requestedAt", now.toEpochMilli());
+        command.put("promisedDueAt", promised);
+        command.put("deliveryOption", "NORMAL");
+        command.put("lines", lines);
+        return command;
+    }
+
+    private void order(String orderId, String... items) {
+        engine.order(command(orderId, null, items), now);
+    }
+
+    private void slot(String slot, String color) {
+        engine.stock(Map.of("slot", slot, "color", color, "updatedAt", now.toEpochMilli()), now);
+    }
+
+    private static List<WorkOrder> works() {
+        return QuarkusTransaction.requiringNew().call(() -> WorkOrder.list("order by seq"));
+    }
+
+    private static Approval pending() {
+        return QuarkusTransaction.requiringNew().call(() -> Approval.find("decision is null").firstResult());
+    }
+
+    private TestOutgoing<Object> sink() {
+        return connector.sink("out-avro");
+    }
+
+    private List<GenericRecord> sent(String topic) {
+        return sink().sent().stream()
+                .filter(m -> m.getMetadata(OutgoingKafkaRecordMetadata.class).orElseThrow().getTopic().equals(topic))
+                .map(m -> (GenericRecord) m.getPayload())
+                .toList();
+    }
+}

@@ -1,0 +1,27 @@
+{
+  "type": "record",
+  "name": "WorkOrderReply",
+  "namespace": "io.quarkusdroneshop.commands",
+  "fields": [
+    {
+      "name": "eventId",
+      "type": "string"
+    },
+    {
+      "name": "workOrderId",
+      "type": "string"
+    },
+    {
+      "name": "result",
+      "type": "string"
+    },
+    {
+      "name": "reason",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    }
+  ]
+}

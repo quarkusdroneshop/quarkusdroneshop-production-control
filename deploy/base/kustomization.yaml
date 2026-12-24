@@ -1,0 +1,6 @@
+# Route は、Keycloak の設定を確認してから足す
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+  - service.yaml

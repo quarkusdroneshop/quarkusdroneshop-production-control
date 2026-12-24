@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head><meta charset="UTF-8"><title>生産管理</title></head>
+<body>
+<h1>判断待ち</h1>
+{#if approvals.isEmpty}<p>ありません。</p>{/if}
+{#for a in approvals}
+<form method="post" action="/admin/approvals/{a.id}">
+  <p>{a.type} / {a.workOrderId} / {a.detail}
+  {#if a.type == 'DELAY'}
+    <button name="decision" value="APPROVE">遅延を承認</button>
+  {#else}
+    <button name="decision" value="RETRY">作り直す・再送する</button>
+    <button name="decision" value="CANCEL">取消</button>
+  {/if}
+  </p>
+</form>
+{/for}
+<h1>設備</h1>
+<ul>{#for e in equipment}<li>{e.station}: {e.state} {e.errorCode ?: ''}</li>{/for}</ul>
+<h1>部品カタログ</h1>
+{#for p in parts}
+<form method="post" action="/admin/parts/{p.partId}">
+  <p>{p.partId} ({p.series})
+    価格 <input name="price" value="{p.price}" size="8">
+    追加秒 <input name="extraSeconds" value="{p.extraSeconds}" size="4">
+    <label><input type="checkbox" name="active" {#if p.active}checked{/if}>有効</label>
+    <button>更新して公開</button></p>
+</form>
+{/for}
+</body>
+</html>

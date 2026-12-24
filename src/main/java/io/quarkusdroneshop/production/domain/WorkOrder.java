@@ -1,0 +1,52 @@
+package io.quarkusdroneshop.production.domain;
+
+import io.quarkus.hibernate.orm.panache.PanacheEntityBase;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.time.Instant;
+
+/** 製造指図。state: PLANNED, RELEASED, RUNNING, GOOD, DEFECT, FAILED (判断待ち), REJECTED (隔離), CANCELLED。 */
+@Entity
+@Table(name = "work_orders")
+public class WorkOrder extends PanacheEntityBase {
+    @Id
+    @Column(name = "work_order_id")
+    public String workOrderId;
+    public long seq;
+    @Column(name = "order_id")
+    public String orderId;
+    @Column(name = "line_item_id")
+    public String lineItemId;
+    public String color;
+    @Column(name = "extra_seconds")
+    public int extraSeconds;
+    public int attempt;
+    public String state;
+    public boolean allocated;
+    @Column(name = "steps_done")
+    public int stepsDone;
+    @Column(name = "plan_version")
+    public long planVersion;
+    @Column(name = "planned_start_at")
+    public Instant plannedStartAt;
+    @Column(name = "planned_end_at")
+    public Instant plannedEndAt;
+    @Column(name = "published_state")
+    public String publishedState;
+    @Column(name = "published_end_at")
+    public Instant publishedEndAt;
+    @Column(name = "started_at")
+    public Instant startedAt;
+    @Column(name = "step_started_at")
+    public Instant stepStartedAt;
+    /** 指示した時点の計画から決める期限。過ぎても終わらなければ、判断待ちにする。 */
+    @Column(name = "deadline_at")
+    public Instant deadlineAt;
+    @Column(name = "sent_at")
+    public Instant sentAt;
+    public boolean replied;
+    @Column(name = "delay_approved")
+    public boolean delayApproved;
+}

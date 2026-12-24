@@ -1,0 +1,14 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: quarkusdroneshop-production-control
+  description: "生産管理。在庫の引き当て、計画、製造指示、納期見込みと生産実績の公開"
+  annotations:
+    github.com/project-slug: quarkusdroneshop/quarkusdroneshop-production-control
+    backstage.io/kubernetes-id: quarkusdroneshop-production-control
+    backstage.io/kubernetes-label-selector: app.kubernetes.io/instance=quarkusdroneshop-production-control
+    backstage.io/techdocs-ref: dir:.
+spec:
+  type: microservice
+  lifecycle: experimental
+  owner: user:default/nmushino

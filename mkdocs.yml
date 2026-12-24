@@ -1,0 +1,5 @@
+site_name: quarkusdroneshop-production-control
+nav:
+  - 概要: index.md
+plugins:
+  - techdocs-core

@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: production-control
+  labels:
+    app: production-control
+    app.kubernetes.io/name: production-control
+    app.kubernetes.io/instance: quarkusdroneshop-production-control
+    app.kubernetes.io/part-of: quarkusdroneshop
+spec:
+  # 処理を順に行うので、レプリカは 1。更新は古い Pod を止めてから
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: production-control
+  template:
+    metadata:
+      labels:
+        app: production-control
+        app.kubernetes.io/name: production-control
+        app.kubernetes.io/instance: quarkusdroneshop-production-control
+        app.kubernetes.io/part-of: quarkusdroneshop
+    spec:
+      containers:
+        - name: production-control
+          image: image-registry.openshift-image-registry.svc:5000/quarkusdroneshop-demo/production-control:latest
+          ports:
+            - containerPort: 8080
+              protocol: TCP
+          env:
+            - name: KAFKA_BOOTSTRAP_URLS
+              valueFrom: { configMapKeyRef: { name: droneshop-config, key: KAFKA_BOOTSTRAP_URLS } }
+            - name: APICURIO_REGISTRY_URL
+              valueFrom: { configMapKeyRef: { name: droneshop-config, key: APICURIO_REGISTRY_URL } }
+            # データベースは、この Secret で指定する (PostgreSQL)
+            - name: PGSQL_URL
+              valueFrom: { secretKeyRef: { name: production-db, key: url } }
+            - name: PGSQL_USER
+              valueFrom: { secretKeyRef: { name: production-db, key: user } }
+            - name: PGSQL_PASS
+              valueFrom: { secretKeyRef: { name: production-db, key: password } }
+            # Keycloak。Secret がなければ、承認画面と更新 API はすべて拒否する
+            - name: OIDC_ENABLED
+              valueFrom: { secretKeyRef: { name: production-oidc, key: enabled, optional: true } }
+            - name: OIDC_AUTH_SERVER_URL
+              valueFrom: { secretKeyRef: { name: production-oidc, key: auth-server-url, optional: true } }
+            - name: OIDC_CLIENT_ID
+              valueFrom: { secretKeyRef: { name: production-oidc, key: client-id, optional: true } }
+            - name: OIDC_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: production-oidc, key: client-secret, optional: true } }
+          livenessProbe:
+            httpGet: { path: /q/health/live, port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          readinessProbe:
+            httpGet: { path: /q/health/ready, port: 8080 }
+            initialDelaySeconds: 10
+            periodSeconds: 10

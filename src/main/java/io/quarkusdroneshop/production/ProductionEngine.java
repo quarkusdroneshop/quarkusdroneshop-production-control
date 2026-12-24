@@ -1,0 +1,491 @@
+package io.quarkusdroneshop.production;
+
+import io.quarkus.narayana.jta.QuarkusTransaction;
+import io.quarkus.runtime.StartupEvent;
+import io.quarkusdroneshop.production.domain.Approval;
+import io.quarkusdroneshop.production.domain.Equipment;
+import io.quarkusdroneshop.production.domain.Part;
+import io.quarkusdroneshop.production.domain.Plan;
+import io.quarkusdroneshop.production.domain.ProcessedEvent;
+import io.quarkusdroneshop.production.domain.ProductionOrder;
+import io.quarkusdroneshop.production.domain.Stock;
+import io.quarkusdroneshop.production.domain.WorkOrder;
+import io.quarkusdroneshop.production.plan.Planner;
+import io.quarkusdroneshop.production.publish.Publisher;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
+import jakarta.inject.Inject;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * 在庫の引き当て、計画、製造指示、公開。
+ * すべての操作は 1 件ずつ順に行う (レプリカは 1)。各操作は 1 つのトランザクションで、
+ * 状態の更新と送信予定を一緒に確定する。
+ */
+@ApplicationScoped
+public class ProductionEngine {
+
+    private static final List<String> OPEN = List.of("PLANNED", "RELEASED", "RUNNING");
+    private static final List<String> PROCESSES = List.of("RETRIEVE", "TRANSPORT", "PROCESS", "SORT");
+    /** 完了予定がこれ以上ずれたら、生産計画を出し直す。 */
+    private static final long REPUBLISH_MS = 2000;
+
+    @Inject
+    Publisher publisher;
+
+    @ConfigProperty(name = "production.durations-ms")
+    List<Long> durations;
+
+    @ConfigProperty(name = "production.resend-after")
+    Duration resendAfter;
+
+    void onStart(@Observes StartupEvent event) {
+        tx(() -> Part.<Part>listAll().forEach(this::publishPart));
+    }
+
+    // ---- 生産指示 ----
+
+    public synchronized void order(Map<String, Object> command, Instant now) {
+        tx(() -> {
+            String orderId = text(command, "orderId");
+            ProductionOrder order = ProductionOrder.findById(orderId);
+            if (order == null) {
+                order = accept(orderId, command, now);
+                replan(now);
+                publishEstimates(now);
+            }
+            reply(order);
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private ProductionOrder accept(String orderId, Map<String, Object> command, Instant now) {
+        ProductionOrder order = new ProductionOrder();
+        order.orderId = orderId;
+        order.requestedAt = Instant.ofEpochMilli((Long) command.get("requestedAt"));
+        Long promised = (Long) command.get("promisedDueAt");
+        order.promisedDueAt = promised == null ? null : Instant.ofEpochMilli(promised);
+        order.deliveryOption = String.valueOf(command.get("deliveryOption"));
+        List<String> rejected = new ArrayList<>();
+        for (Map<String, Object> line : (List<Map<String, Object>>) command.get("lines")) {
+            String lineItemId = text(line, "lineItemId");
+            Part part = Part.findById(text(line, "item"));
+            if (part == null || !part.active) {
+                rejected.add(lineItemId);
+                order.reason = "INVALID";
+                continue;
+            }
+            String color = "A10PRO".equals(part.series) ? "RED" : "WHITE";
+            if (available(color) < 1) {
+                rejected.add(lineItemId);
+                order.reason = order.reason == null ? "OUT_OF_STOCK" : order.reason;
+                continue;
+            }
+            newWorkOrder(orderId, lineItemId, color, (Integer) line.get("extraSeconds"), 1);
+        }
+        order.result = rejected.isEmpty() ? "ACCEPTED" : "REJECTED";
+        order.rejectedLines = String.join(",", rejected);
+        order.persist();
+        return order;
+    }
+
+    private void reply(ProductionOrder order) {
+        Map<String, Object> reply = new LinkedHashMap<>();
+        reply.put("orderId", order.orderId);
+        reply.put("result", order.result);
+        reply.put("reason", order.reason);
+        reply.put("rejectedLineItemIds",
+                order.rejectedLines.isEmpty() ? List.of() : List.of(order.rejectedLines.split(",")));
+        publisher.avro("cmd-production-order-reply", order.orderId,
+                "cmd-po-reply|" + order.orderId + "|" + order.result, reply);
+    }
+
+    /** 引き当て可能数 = 棚の数 − 出庫前の引き当て数。 */
+    private long available(String color) {
+        return Stock.count("color = ?1", color) - WorkOrder.count("allocated = true and color = ?1", color);
+    }
+
+    private WorkOrder newWorkOrder(String orderId, String lineItemId, String color, int extraSeconds, int attempt) {
+        WorkOrder work = new WorkOrder();
+        work.workOrderId = "WO-" + UUID.randomUUID();
+        work.seq = WorkOrder.count() + 1;
+        work.orderId = orderId;
+        work.lineItemId = lineItemId;
+        work.color = color;
+        work.extraSeconds = extraSeconds;
+        work.attempt = attempt;
+        work.state = "PLANNED";
+        work.allocated = true;
+        work.persist();
+        return work;
+    }
+
+    // ---- 工場からの受信 ----
+
+    public synchronized void workOrderReply(Map<String, Object> reply, Instant now) {
+        tx(() -> {
+            WorkOrder work = WorkOrder.findById(text(reply, "workOrderId"));
+            if (work == null || !first(reply)) {
+                return;
+            }
+            work.replied = true;
+            if ("REJECTED".equals(text(reply, "result")) && "RELEASED".equals(work.state)) {
+                work.state = "REJECTED";
+                requestApproval("QUARANTINE", work, "製造指示が拒否されました: " + reply.get("reason"), now);
+                replan(now);
+            }
+        });
+    }
+
+    public synchronized void progress(Map<String, Object> progress, Instant now) {
+        tx(() -> {
+            WorkOrder work = WorkOrder.findById(text(progress, "workOrderId"));
+            if (work == null || !first(progress) || !OPEN.contains(work.state)) {
+                return;
+            }
+            int step = PROCESSES.indexOf(text(progress, "process"));
+            Instant occurredAt = Instant.ofEpochMilli((Long) progress.get("occurredAt"));
+            work.replied = true;
+            if (work.startedAt == null) {
+                work.startedAt = occurredAt;
+            }
+            switch (text(progress, "phase")) {
+                case "STARTED" -> {
+                    work.state = "RUNNING";
+                    work.stepsDone = step;
+                    work.stepStartedAt = occurredAt;
+                }
+                case "COMPLETED" -> {
+                    work.state = "RUNNING";
+                    work.stepsDone = step + 1;
+                    work.stepStartedAt = null;
+                    if (step == 0) {
+                        work.allocated = false;
+                    }
+                    if (step == Planner.STEPS - 1) {
+                        finish(work, progress.get("detectedColor"), occurredAt, now);
+                    }
+                }
+                default -> fail(work, text(progress, "process") + " の工程が失敗しました", now);
+            }
+            replan(now);
+            publishEstimates(now);
+        });
+    }
+
+    /** 仕分けの結果。色が違えば不良で、在庫があれば 1 回だけ作り直す。 */
+    private void finish(WorkOrder work, Object detectedColor, Instant at, Instant now) {
+        boolean good = work.color.equals(detectedColor);
+        work.state = good ? "GOOD" : "DEFECT";
+        boolean rework = !good && work.attempt == 1 && available(work.color) >= 1;
+        if (rework) {
+            newWorkOrder(work.orderId, work.lineItemId, work.color, work.extraSeconds, work.attempt + 1);
+        }
+        publishResult(work, good, rework, good ? null : "COLOR_MISMATCH", at);
+        publishPlan(work, now);
+    }
+
+    private void fail(WorkOrder work, String reason, Instant now) {
+        work.state = "FAILED";
+        work.allocated = false;
+        work.stepStartedAt = null;
+        requestApproval("FAILURE", work, reason, now);
+        publishPlan(work, now);
+    }
+
+    public synchronized void equipment(Map<String, Object> status) {
+        tx(() -> {
+            Equipment equipment = Equipment.findById(text(status, "equipmentId"));
+            if (equipment == null) {
+                equipment = new Equipment();
+                equipment.station = text(status, "equipmentId");
+                equipment.persist();
+            }
+            equipment.state = text(status, "state");
+            equipment.errorCode = text(status, "errorCode");
+        });
+    }
+
+    public synchronized void stock(Map<String, Object> message, Instant now) {
+        tx(() -> {
+            Instant updatedAt = Instant.ofEpochMilli((Long) message.get("updatedAt"));
+            Stock stock = Stock.findById(text(message, "slot"));
+            if (stock == null) {
+                stock = new Stock();
+                stock.slot = text(message, "slot");
+                stock.updatedAt = updatedAt;
+                stock.persist();
+            } else if (updatedAt.isBefore(stock.updatedAt)) {
+                return;
+            }
+            stock.updatedAt = updatedAt;
+            stock.color = text(message, "color");
+        });
+    }
+
+    // ---- 定期処理 ----
+
+    /** 開始予定の指図の指示、再送、時間超過の検出。 */
+    public synchronized void tick(Instant now) {
+        tx(() -> {
+            boolean changed = false;
+            for (WorkOrder work : WorkOrder.<WorkOrder>list("state in ?1 order by seq", OPEN)) {
+                if ("PLANNED".equals(work.state) && work.plannedStartAt != null
+                        && !work.plannedStartAt.isAfter(now.plusSeconds(1))) {
+                    work.state = "RELEASED";
+                    // 期限は、前の指図を待つ時間を含む予定の 2 倍
+                    work.deadlineAt = now.plusMillis(2 * Math.max(total(work),
+                            Duration.between(now, work.plannedEndAt).toMillis()));
+                    send(work, now);
+                    publishPlan(work, now);
+                } else if ("RELEASED".equals(work.state) && !work.replied
+                        && work.sentAt.plus(resendAfter).isBefore(now)) {
+                    send(work, now);
+                } else if ("RUNNING".equals(work.state) && work.deadlineAt.isBefore(now)) {
+                    fail(work, "予定の 2 倍の時間を超えました", now);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                replan(now);
+            }
+        });
+    }
+
+    private long total(WorkOrder work) {
+        return durations.stream().mapToLong(Long::longValue).sum() + work.extraSeconds * 1000L;
+    }
+
+    private void send(WorkOrder work, Instant now) {
+        work.sentAt = now;
+        ProductionOrder order = ProductionOrder.findById(work.orderId);
+        Map<String, Object> command = new LinkedHashMap<>();
+        command.put("workOrderId", work.workOrderId);
+        command.put("orderId", work.orderId);
+        command.put("lineItemId", work.lineItemId);
+        command.put("color", work.color);
+        command.put("attempt", work.attempt);
+        command.put("planVersion", work.planVersion);
+        command.put("deliveryOption", order.deliveryOption);
+        command.put("extraSeconds", work.extraSeconds);
+        command.put("simulated", false);
+        publisher.avro("cmd-work-order", work.workOrderId, "cmd-wo|" + work.workOrderId, command);
+    }
+
+    // ---- 担当者の判断 ----
+
+    /** RETRY は作り直し (または再送)、CANCEL は取消、APPROVE は遅延の承認。 */
+    public synchronized void decide(UUID approvalId, String decision, Instant now) {
+        tx(() -> {
+            Approval approval = Approval.findById(approvalId);
+            if (approval == null || approval.decision != null) {
+                throw new IllegalStateException("判断待ちではありません");
+            }
+            WorkOrder work = WorkOrder.findById(approval.workOrderId);
+            if ("DELAY".equals(approval.type) && "APPROVE".equals(decision)) {
+                work.delayApproved = true;
+                publishPlan(work, now);
+            } else if (!"DELAY".equals(approval.type) && "CANCEL".equals(decision)) {
+                work.state = "CANCELLED";
+                work.allocated = false;
+                publishResult(work, false, false, "CANCELLED_BY_OPERATOR", now);
+                publishPlan(work, now);
+            } else if (!"DELAY".equals(approval.type) && "RETRY".equals(decision)) {
+                work.allocated = false;
+                if (available(work.color) < 1) {
+                    throw new IllegalStateException("在庫がありません");
+                }
+                // 同じ番号を送り直すと工場は同じ応答を返すので、新しい指図にする
+                newWorkOrder(work.orderId, work.lineItemId, work.color, work.extraSeconds, work.attempt + 1);
+                publishResult(work, false, true, "RETRY_BY_OPERATOR", now);
+                work.state = "CANCELLED";
+            } else {
+                throw new IllegalStateException("この判断はできません: " + decision);
+            }
+            approval.decision = decision;
+            replan(now);
+            publishEstimates(now);
+        });
+    }
+
+    private void requestApproval(String type, WorkOrder work, String detail, Instant now) {
+        if (Approval.count("type = ?1 and workOrderId = ?2", type, work.workOrderId) > 0) {
+            return;
+        }
+        Approval approval = new Approval();
+        approval.id = UUID.randomUUID();
+        approval.type = type;
+        approval.workOrderId = work.workOrderId;
+        approval.detail = detail;
+        approval.createdAt = now;
+        approval.persist();
+    }
+
+    // ---- 部品カタログ ----
+
+    public synchronized void updatePart(String partId, BigDecimal price, int extraSeconds, boolean active,
+                                        Instant now) {
+        tx(() -> {
+            Part part = Part.findById(partId);
+            if (part == null) {
+                throw new IllegalArgumentException("部品がありません: " + partId);
+            }
+            if (price == null || price.signum() < 0 || extraSeconds < 0 || extraSeconds > 590) {
+                throw new IllegalArgumentException("価格は 0 以上、追加時間は 0 から 590 秒です");
+            }
+            part.price = price;
+            part.extraSeconds = extraSeconds;
+            part.active = active;
+            part.version++;
+            publishPart(part);
+        });
+    }
+
+    private void publishPart(Part part) {
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("partId", part.partId);
+        message.put("name", part.name);
+        message.put("category", part.category);
+        message.put("series", part.series);
+        message.put("price", part.price.toPlainString());
+        message.put("extraSeconds", part.extraSeconds);
+        message.put("attributes", Map.of());
+        message.put("requires", List.of());
+        message.put("active", part.active);
+        message.put("version", part.version);
+        publisher.avro("dataproduct-parts-catalog", part.partId, "part|" + part.partId + "|" + part.version, message);
+    }
+
+    // ---- 計画と公開 ----
+
+    private Planner.Result plan(List<Planner.Job> extra, Instant now) {
+        List<Planner.Job> jobs = new ArrayList<>(WorkOrder.<WorkOrder>list("state in ?1 order by seq", OPEN).stream()
+                .map(w -> new Planner.Job(w.workOrderId, w.extraSeconds, w.stepsDone, w.stepStartedAt))
+                .toList());
+        jobs.addAll(extra);
+        return Planner.plan(jobs, durations.stream().mapToLong(Long::longValue).toArray(), now);
+    }
+
+    private void replan(Instant now) {
+        Plan plan = Plan.findById(1);
+        plan.version++;
+        for (Planner.Planned planned : plan(List.of(), now).jobs()) {
+            WorkOrder work = WorkOrder.findById(planned.id());
+            work.plannedStartAt = planned.start();
+            work.plannedEndAt = planned.end();
+            work.planVersion = plan.version;
+            publishPlan(work, now);
+        }
+    }
+
+    /** 状態か完了予定が変わった指図だけを公開する。回答納期を超える予定は、承認を待つ。 */
+    private void publishPlan(WorkOrder work, Instant now) {
+        if (work.plannedEndAt == null) {
+            return;
+        }
+        boolean sameState = work.state.equals(work.publishedState);
+        if (sameState && work.publishedEndAt != null && Math.abs(
+                Duration.between(work.publishedEndAt, work.plannedEndAt).toMillis()) < REPUBLISH_MS) {
+            return;
+        }
+        ProductionOrder order = ProductionOrder.findById(work.orderId);
+        if (OPEN.contains(work.state) && !work.delayApproved && order.promisedDueAt != null
+                && work.plannedEndAt.isAfter(order.promisedDueAt)) {
+            requestApproval("DELAY", work, "回答納期 " + order.promisedDueAt + " → 予定 " + work.plannedEndAt, now);
+            return;
+        }
+        work.publishedState = work.state;
+        work.publishedEndAt = work.plannedEndAt;
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("workOrderId", work.workOrderId);
+        message.put("orderId", work.orderId);
+        message.put("lineItemId", work.lineItemId);
+        message.put("plannedStartAt", work.plannedStartAt.toEpochMilli());
+        message.put("plannedEndAt", work.plannedEndAt.toEpochMilli());
+        message.put("planVersion", work.planVersion);
+        message.put("attempt", work.attempt);
+        message.put("status", work.state);
+        publisher.avro("dataproduct-production-plan", work.workOrderId,
+                "plan|" + work.workOrderId + "|" + work.planVersion + "|" + work.state, message);
+    }
+
+    private void publishResult(WorkOrder work, boolean good, boolean rework, String reason, Instant at) {
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("workOrderId", work.workOrderId);
+        message.put("orderId", work.orderId);
+        message.put("lineItemId", work.lineItemId);
+        message.put("goodQty", good ? 1 : 0);
+        message.put("defectQty", good ? 0 : 1);
+        message.put("completedAt", at.toEpochMilli());
+        message.put("reworkPlanned", rework);
+        message.put("failureReason", reason);
+        publisher.avro("dataproduct-production-result", work.workOrderId, "result|" + work.workOrderId, message);
+    }
+
+    /** 白と赤の数の組み合わせ (合計 9 個まで、54 通り) の納期見込み。 */
+    public synchronized void estimates(Instant now) {
+        tx(() -> publishEstimates(now));
+    }
+
+    private void publishEstimates(Instant now) {
+        long white = available("WHITE");
+        long red = available("RED");
+        long version = Plan.<Plan>findById(1).version;
+        // 追加時間のない指図は区別がないので、1 回の計画で 9 個分の完了予定が分かる
+        List<Planner.Job> extra = new ArrayList<>();
+        for (int i = 1; i <= 9; i++) {
+            extra.add(new Planner.Job("estimate-" + i, 0, 0, null));
+        }
+        Map<String, Instant> ends = new LinkedHashMap<>();
+        plan(extra, now).jobs().forEach(p -> ends.put(p.id(), p.end()));
+        for (int w = 0; w <= 9; w++) {
+            for (int r = 0; w + r <= 9; r++) {
+                if (w + r == 0) {
+                    continue;
+                }
+                boolean acceptable = w <= white && r <= red;
+                String key = "w" + w + "-r" + r;
+                Map<String, Object> message = new LinkedHashMap<>();
+                message.put("whiteQty", w);
+                message.put("redQty", r);
+                message.put("acceptable", acceptable);
+                message.put("earliestDueAt", acceptable ? ends.get("estimate-" + (w + r)).toEpochMilli() : null);
+                message.put("calculatedAt", now.toEpochMilli());
+                message.put("expiresAt", now.plusSeconds(60).toEpochMilli());
+                message.put("planVersion", version);
+                publisher.avro("dataproduct-delivery-estimate", key,
+                        "estimate|" + key + "|" + version + "|" + now.toEpochMilli(), message);
+            }
+        }
+    }
+
+    /** eventId を初めて受け取ったら true。 */
+    private static boolean first(Map<String, Object> message) {
+        String id = text(message, "eventId");
+        if (ProcessedEvent.findById(id) != null) {
+            return false;
+        }
+        ProcessedEvent event = new ProcessedEvent();
+        event.eventId = id;
+        event.persist();
+        return true;
+    }
+
+    private static String text(Map<String, Object> map, String field) {
+        Object value = map.get(field);
+        return value == null ? null : value.toString();
+    }
+
+    private static void tx(Runnable work) {
+        QuarkusTransaction.requiringNew().run(work);
+    }
+}

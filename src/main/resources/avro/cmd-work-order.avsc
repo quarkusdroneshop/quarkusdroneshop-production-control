@@ -1,0 +1,51 @@
+{
+  "type": "record",
+  "name": "WorkOrder",
+  "namespace": "io.quarkusdroneshop.commands",
+  "fields": [
+    {
+      "name": "eventId",
+      "type": "string"
+    },
+    {
+      "name": "workOrderId",
+      "type": "string"
+    },
+    {
+      "name": "orderId",
+      "type": "string"
+    },
+    {
+      "name": "lineItemId",
+      "type": "string"
+    },
+    {
+      "name": "color",
+      "type": "string"
+    },
+    {
+      "name": "attempt",
+      "type": "int",
+      "default": 1
+    },
+    {
+      "name": "planVersion",
+      "type": "long"
+    },
+    {
+      "name": "deliveryOption",
+      "type": "string",
+      "default": "NORMAL"
+    },
+    {
+      "name": "extraSeconds",
+      "type": "int",
+      "default": 0
+    },
+    {
+      "name": "simulated",
+      "type": "boolean",
+      "default": false
+    }
+  ]
+}
