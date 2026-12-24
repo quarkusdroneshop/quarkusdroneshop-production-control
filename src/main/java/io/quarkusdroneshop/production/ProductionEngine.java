@@ -205,13 +205,17 @@ public class ProductionEngine {
     public synchronized void equipment(Map<String, Object> status) {
         tx(() -> {
             Equipment equipment = Equipment.findById(text(status, "equipmentId"));
-            if (equipment == null) {
+            boolean added = equipment == null;
+            if (added) {
                 equipment = new Equipment();
                 equipment.station = text(status, "equipmentId");
-                equipment.persist();
             }
             equipment.state = text(status, "state");
             equipment.errorCode = text(status, "errorCode");
+            if (added) {
+                // persist の時点の値で insert されるので、値を入れてから呼ぶ
+                equipment.persist();
+            }
         });
     }
 

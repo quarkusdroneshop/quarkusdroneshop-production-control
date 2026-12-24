@@ -93,6 +93,14 @@ public class ProductionTest {
     }
 
     @Test
+    void equipmentStatusIsStoredAndUpdated() {
+        engine.equipment(Map.of("equipmentId", "HBW", "state", "IDLE"));
+        engine.equipment(Map.of("equipmentId", "HBW", "state", "BUSY"));
+        assertEquals("BUSY", QuarkusTransaction.requiringNew()
+                .call(() -> Equipment.<Equipment>findById("HBW").state));
+    }
+
+    @Test
     void estimatesCoverAllCombinations() {
         engine.estimates(now);
         relay.flush();
