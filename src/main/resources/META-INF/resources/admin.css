@@ -1,0 +1,37 @@
+/* 担当者画面。バックオフィス (homeoffice-ui) の暗い配色に合わせる */
+:root{--bg:#151515;--card:#212427;--line:#3c3f42;--text:#e0e0e0;--muted:#a5a8ab;--blue:#2b9af3;--red:#ee0000;--green:#5ba352;--amber:#f0ab00}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 'Red Hat Text',RedHatText,'Helvetica Neue',Helvetica,Arial,sans-serif;color-scheme:dark}
+header{display:flex;align-items:center;gap:24px;padding:0 24px;height:64px;border-bottom:1px solid var(--line);background:var(--bg)}
+header .brand{font-weight:700;font-size:16px;color:#fff}
+header .brand::before{content:'✈';color:var(--red);margin-right:8px}
+header a{color:var(--muted);text-decoration:none;line-height:61px;border-bottom:3px solid transparent}
+header a.current{color:#fff;border-bottom-color:var(--blue)}
+main{padding:24px}
+h1{font-family:'Red Hat Display',RedHatDisplay,'Helvetica Neue',Arial,sans-serif;font-size:28px;margin:0 0 20px}
+h2{font-size:16px;margin:0 0 12px}
+.card{background:var(--card);border-radius:4px;padding:20px 24px;margin-bottom:24px}
+.muted{color:var(--muted)}
+.scroll{overflow:auto;max-height:calc(100vh - 220px)}
+table{width:100%;border-collapse:separate;border-spacing:0}
+th,td{padding:8px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+thead th{position:sticky;top:0;background:var(--card);font-size:13px;white-space:nowrap}
+thead tr.sub th{top:37px;color:var(--muted)}
+tbody tr:hover td{background:#2a2e32}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.mark{text-align:center;font-size:16px}
+.ok{color:var(--green)}.cond{color:var(--amber)}.ng{color:#6a6e73}
+.id{display:block;color:var(--muted);font-size:12px}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:30px;padding:0 10px;font-size:12px;white-space:nowrap}
+input,textarea{background:var(--bg);color:var(--text);border:1px solid var(--line);border-bottom-color:#8a8d90;border-radius:3px;padding:5px 8px;font:inherit}
+input[type=checkbox]{width:16px;height:16px}
+input.n{width:80px;text-align:right}
+textarea{width:100%;min-width:220px;resize:vertical}
+button{background:var(--blue);color:#151515;border:0;border-radius:3px;padding:6px 14px;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}
+button.secondary{background:transparent;color:var(--blue);border:1px solid var(--blue)}
+.items{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.approval{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
+/* 対応表は機種の列が多いので、詰めて 1 画面に収める */
+.matrix th,.matrix td{padding:6px 5px}
+.matrix th.mark{font-size:11px;white-space:normal;overflow-wrap:anywhere;width:6%}
+.matrix th{white-space:normal}

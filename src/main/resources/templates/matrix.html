@@ -1,20 +1,24 @@
 <!DOCTYPE html>
 <html lang="ja">
-<head><meta charset="UTF-8"><title>機材とパーツの対応表</title></head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>機材とパーツの対応表</title><link rel="stylesheet" href="/admin.css"></head>
 <body>
-<p><a href="/admin">生産管理へ戻る</a></p>
+<header><span class="brand">Quarkus Droneshop 生産管理</span>
+  <a href="/admin">部品と判断</a>
+  <a href="/admin/matrix" class="current">対応表と在庫</a></header>
+<main>
 <h1>機材とパーツの対応表</h1>
-<p>○ 付けられる / △ ほかの部品しだい / × 付けられない。残数はバックオフィスの在庫数で、「―」は未受信です。</p>
-<table border="1" cellpadding="4" cellspacing="0">
+<p class="muted"><span class="ok">○</span> 付けられる / <span class="cond">△</span> ほかの部品しだい / <span class="ng">×</span> 付けられない。残数はバックオフィスの在庫数で、「―」は未受信です。</p>
+<section class="card"><div class="scroll"><table class="matrix">
   <thead>
-    <tr><th>区分</th><th>部品</th><th>部品の残数</th>{#for m in machines}<th>{m.item}</th>{/for}<th>ほかの条件</th></tr>
-    <tr><th colspan="3">機材の残数</th>{#for m in machines}<th>{m.stock}</th>{/for}<th></th></tr>
+    <tr><th>区分</th><th>部品</th><th class="num">部品の残数</th>{#for m in machines}<th class="mark">{m.item}</th>{/for}<th>ほかの条件</th></tr>
+    <tr class="sub"><th colspan="3">機材の残数</th>{#for m in machines}<th class="mark">{m.stock}</th>{/for}<th></th></tr>
   </thead>
   <tbody>
   {#for r in rows}
-    <tr><td>{r.category}</td><td>{r.name} ({r.partId})</td><td align="right">{r.stock}</td>{#for mark in r.marks}<td align="center">{mark}</td>{/for}<td>{r.conditions}</td></tr>
+    <tr><td><span class="tag">{r.category}</span></td><td>{r.name}<span class="id">{r.partId}</span></td><td class="num">{r.stock}</td>{#for mark in r.marks}<td class="mark {#if mark == '○'}ok{#else if mark == '△'}cond{#else}ng{/if}">{mark}</td>{/for}<td class="muted">{r.conditions}</td></tr>
   {/for}
   </tbody>
-</table>
+</table></div></section>
+</main>
 </body>
 </html>
