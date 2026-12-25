@@ -4,8 +4,8 @@
 
 | 向き | トピック |
 | --- | --- |
-| 受信 | `cmd-production-order`、`cmd-work-order-reply`、`dataproduct-process-progress`、`dataproduct-equipment-status`、`dataproduct-warehouse-stock` (それぞれ `.dlq` に退避) |
-| 送信 | `cmd-production-order-reply`、`cmd-work-order`、`dataproduct-delivery-estimate`、`dataproduct-parts-catalog`、`dataproduct-production-plan`、`dataproduct-production-result` |
+| 受信 | `request-production-order`、`response-work-order`、`dataproduct-process-progress`、`dataproduct-equipment-status`、`dataproduct-warehouse-stock` (それぞれ `.dlq` に退避) |
+| 送信 | `response-production-order`、`request-work-order`、`dataproduct-delivery-estimate`、`dataproduct-parts-catalog`、`dataproduct-production-plan`、`dataproduct-production-result` |
 
 - スキーマは `src/main/resources/avro/`。アプリは登録しません。先に Apicurio に登録してください。
 - DB は PostgreSQL です。表と部品カタログの初期値は、起動時に Flyway が作ります。

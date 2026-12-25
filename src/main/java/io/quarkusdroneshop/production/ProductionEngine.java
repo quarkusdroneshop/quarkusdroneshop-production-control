@@ -227,8 +227,8 @@ public class ProductionEngine {
         reply.put("reason", order.reason);
         reply.put("rejectedLineItemIds",
                 order.rejectedLines.isEmpty() ? List.of() : List.of(order.rejectedLines.split(",")));
-        publisher.avro("cmd-production-order-reply", order.orderId,
-                "cmd-po-reply|" + order.orderId + "|" + order.result, reply);
+        publisher.avro("response-production-order", order.orderId,
+                "response-po|" + order.orderId + "|" + order.result, reply);
     }
 
     /** 引き当て可能数 = 棚の数 − 出庫前の引き当て数。 */
@@ -340,7 +340,7 @@ public class ProductionEngine {
         command.put("workOrderId", work.workOrderId);
         command.put("partIds", parts(work));
         command.put("occurredAt", at.toEpochMilli());
-        publisher.avro("cmd-parts-consume", work.workOrderId, "cmd-parts|" + work.workOrderId, command);
+        publisher.avro("request-parts-consume", work.workOrderId, "request-parts|" + work.workOrderId, command);
     }
 
     private void fail(WorkOrder work, String reason, Instant now) {
@@ -431,7 +431,7 @@ public class ProductionEngine {
         command.put("deliveryOption", order.deliveryOption);
         command.put("extraSeconds", work.extraSeconds);
         command.put("simulated", work.simulated);
-        publisher.avro("cmd-work-order", work.workOrderId, "cmd-wo|" + work.workOrderId, command);
+        publisher.avro("request-work-order", work.workOrderId, "request-wo|" + work.workOrderId, command);
     }
 
     // ---- 担当者の判断 ----

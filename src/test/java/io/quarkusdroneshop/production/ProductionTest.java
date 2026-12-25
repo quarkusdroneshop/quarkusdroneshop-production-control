@@ -47,7 +47,7 @@ public class ProductionTest {
 
     static final String PLAN = "dataproduct-production-plan";
     static final String RESULT = "dataproduct-production-result";
-    static final String WORK_ORDER = "cmd-work-order";
+    static final String WORK_ORDER = "request-work-order";
 
     @Inject
     ProductionEngine engine;
@@ -84,7 +84,7 @@ public class ProductionTest {
         order("o1", "QDC_A101", "QDC_A102", "QDC_A103");
         relay.flush();
 
-        List<GenericRecord> replies = sent("cmd-production-order-reply");
+        List<GenericRecord> replies = sent("response-production-order");
         assertEquals(2, replies.size());
         assertEquals("REJECTED", replies.get(0).get("result").toString());
         assertEquals("OUT_OF_STOCK", replies.get(0).get("reason").toString());
@@ -242,7 +242,7 @@ public class ProductionTest {
     @Test
     void commandArrivesThroughTheChannel() throws IOException {
         Schema schema = new Schema.Parser().parse(
-                Thread.currentThread().getContextClassLoader().getResourceAsStream("avro/cmd-production-order.avsc"));
+                Thread.currentThread().getContextClassLoader().getResourceAsStream("avro/request-production-order.avsc"));
         Schema lineSchema = schema.getField("lines").schema().getElementType();
         GenericData.Record line = new GenericData.Record(lineSchema);
         line.put("lineItemId", "l1");
@@ -378,7 +378,7 @@ public class ProductionTest {
         assertTrue(works().get(0).holdsParts);
         run(works().get(0), "WHITE");
         assertEquals("GOOD", works().get(0).state);
-        assertEquals(1, sent("cmd-parts-consume").size());
+        assertEquals(1, sent("request-parts-consume").size());
     }
 
     private void partStock(String partId, int quantity) {
