@@ -301,14 +301,16 @@ spec:
             oc start-build production-control --from-dir=target/quarkus-app/ --follow --wait -n $NS
             DIGEST=$(oc get istag production-control:latest -n $NS -o jsonpath='{.image.metadata.name}')
             echo "ビルドしたイメージ: $REPO@$DIGEST"
-            # ── 2. candidate 専用の DB スキーマを作り直す。本番の表には触れない ──
-            SCHEMA=production_candidate
+            # ── 2. candidate 専用の使い捨ての DB とロールを作る。本番の productiondb には触れない ──
             PGPOD=$(oc get pod -n $NS -l postgres-operator.crunchydata.com/cluster=droneshopdb,postgres-operator.crunchydata.com/role=master -o jsonpath='{.items[0].metadata.name}')
-            oc exec -n $NS $PGPOD -c database -- psql -U postgres -d productiondb -v ON_ERROR_STOP=1 \
-              -c "DROP SCHEMA IF EXISTS $SCHEMA CASCADE;" -c "CREATE SCHEMA $SCHEMA AUTHORIZATION production;"
-            PGSQL_URL=$(oc get secret production-db -n $NS -o jsonpath='{.data.url}' | base64 -d)
-            case "$PGSQL_URL" in *\?*) SEP='&' ;; *) SEP='?' ;; esac
-            CAND_URL="$PGSQL_URL${SEP}currentSchema=$SCHEMA"
+            CAND_PASS=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+            q() { oc exec -n $NS $PGPOD -c database -- psql -U postgres -d postgres -v ON_ERROR_STOP=1 -qc "$1"; }
+            q "DROP DATABASE IF EXISTS production_candidate WITH (FORCE)"
+            q "DROP ROLE IF EXISTS production_candidate"
+            q "CREATE ROLE production_candidate LOGIN PASSWORD '$CAND_PASS'"
+            q "CREATE DATABASE production_candidate OWNER production_candidate"
+            CAND_URL=jdbc:postgresql://droneshopdb-ha:5432/production_candidate
+
             # ── 本番から切り離した production-control-candidate を起動する (DAST の対象) ──
             WORK=$(mktemp -d)
             cp -r deploy $WORK/deploy
@@ -337,6 +339,12 @@ spec:
                             env:
                               - name: PGSQL_URL
                                 value: "$CAND_URL"
+                                valueFrom: null
+                              - name: PGSQL_USER
+                                value: "production_candidate"
+                                valueFrom: null
+                              - name: PGSQL_PASS
+                                value: "$CAND_PASS"
                                 valueFrom: null
             EOK
             oc delete -k deploy/candidate -n $NS --ignore-not-found=true || true
@@ -382,7 +390,9 @@ spec:
             NS=quarkusdroneshop-demo
             oc delete -k deploy/candidate -n $NS --ignore-not-found=true || true
             PGPOD=$(oc get pod -n $NS -l postgres-operator.crunchydata.com/cluster=droneshopdb,postgres-operator.crunchydata.com/role=master -o jsonpath='{.items[0].metadata.name}')
-            [ -n "$PGPOD" ] && oc exec -n $NS $PGPOD -c database -- psql -U postgres -d productiondb -c "DROP SCHEMA IF EXISTS production_candidate CASCADE;" || true
+            for sql in "DROP DATABASE IF EXISTS production_candidate WITH (FORCE)" "DROP ROLE IF EXISTS production_candidate"; do
+              [ -n "$PGPOD" ] && oc exec -n $NS $PGPOD -c database -- psql -U postgres -d postgres -qc "$sql" || true
+            done
       workspaces:
         - name: source
           workspace: shared-workspace

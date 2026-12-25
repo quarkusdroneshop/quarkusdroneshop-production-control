@@ -3,10 +3,9 @@ kind: Route
 metadata:
   name: production-control
 spec:
-  # nameSuffix は to.name を書き換えないので、candidate の Service 名を直接書く
   to:
     kind: Service
-    name: production-control-candidate
+    name: production-control
   port:
     targetPort: 8080
   tls:
