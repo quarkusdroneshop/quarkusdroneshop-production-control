@@ -46,6 +46,11 @@
       "name": "simulated",
       "type": "boolean",
       "default": false
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "default": ""
     }
   ]
 }

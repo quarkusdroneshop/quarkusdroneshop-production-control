@@ -34,8 +34,8 @@ spec:
               valueFrom: { configMapKeyRef: { name: droneshop-config, key: KAFKA_BOOTSTRAP_URLS } }
             - name: APICURIO_REGISTRY_URL
               valueFrom: { configMapKeyRef: { name: droneshop-config, key: APICURIO_REGISTRY_URL } }
-            - name: BACKOFFICE_REGISTRY_URL
-              valueFrom: { configMapKeyRef: { name: droneshop-config, key: BACKOFFICE_REGISTRY_URL, optional: true } }
+            - name: DC_REGISTRY_URL
+              valueFrom: { configMapKeyRef: { name: droneshop-config, key: DC_REGISTRY_URL, optional: true } }
             - name: FACTORY_REGISTRY_URL
               valueFrom: { configMapKeyRef: { name: droneshop-config, key: FACTORY_REGISTRY_URL, optional: true } }
             # データベースは、この Secret で指定する (PostgreSQL)

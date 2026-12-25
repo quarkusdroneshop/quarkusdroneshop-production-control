@@ -426,6 +426,7 @@ public class ProductionEngine {
         command.put("orderId", work.orderId);
         command.put("lineItemId", work.lineItemId);
         command.put("color", work.color);
+        command.put("model", work.item == null ? "" : work.item);
         command.put("attempt", work.attempt);
         command.put("planVersion", work.planVersion);
         command.put("deliveryOption", order.deliveryOption);
