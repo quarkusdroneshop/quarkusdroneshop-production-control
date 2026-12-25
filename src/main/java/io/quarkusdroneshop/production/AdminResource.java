@@ -55,47 +55,7 @@ public class AdminResource {
     @Inject
     StockBoard stockBoard;
 
-    @Inject
-    Template bom;
-
-    public record BomLine(String partId, String name, String category, int count, String stock, String builds) {
-    }
-
-    public record BomTable(String item, List<BomLine> lines, String builds) {
-    }
-
-    /** 機材ごとの標準構成と、今の残数で作れる台数。 */
-    @GET
-    @Path("admin/bom")
-    @Produces(MediaType.TEXT_HTML)
-    public String bomPage() {
-        return QuarkusTransaction.requiringNew().call(() -> {
-            List<BomTable> tables = Part.<Part>list("category = 'BASE' order by partId").stream().map(base -> {
-                Map<String, String> attributes = strings(base);
-                List<BomLine> lines = new java.util.ArrayList<>();
-                Long fewest = null;
-                for (String entry : attributes.getOrDefault("bom", "").split(",")) {
-                    if (entry.isBlank()) {
-                        continue;
-                    }
-                    String[] pair = entry.trim().split(":");
-                    int count = Integer.parseInt(pair[1]);
-                    Part part = Part.findById(pair[0]);
-                    Long stock = stockBoard.part(pair[0]);
-                    Long builds = stock == null ? null : stock / count;
-                    if (builds != null && (fewest == null || builds < fewest)) {
-                        fewest = builds;
-                    }
-                    lines.add(new BomLine(pair[0], part == null ? pair[0] : part.name,
-                            part == null ? "" : part.category, count, count(stock), count(builds)));
-                }
-                return new BomTable(attributes.getOrDefault("item", base.partId), lines, count(fewest));
-            }).toList();
-            return bom.data("tables", tables).render();
-        });
-    }
-
-    public record Machine(String partId, String item, String stock) {
+    public record Machine(String partId, String item, String stock, String builds) {
     }
 
     public record Row(String partId, String name, String category, String stock, String conditions,
@@ -113,14 +73,22 @@ public class AdminResource {
                     .sorted(Comparator.comparing((Part p) -> p.partId)).toList();
             List<Machine> machines = bases.stream().map(base -> {
                 String item = strings(base).getOrDefault("item", base.partId);
-                return new Machine(base.partId, item, count(stockBoard.machine(item)));
+                // 標準部品の残数で作れる台数。いちばん少ない部品で決まる
+                Long builds = standard(base).entrySet().stream()
+                        .filter(need -> stockBoard.part(need.getKey()) != null)
+                        .map(need -> stockBoard.part(need.getKey()) / need.getValue())
+                        .min(Long::compare).orElse(null);
+                return new Machine(base.partId, item, count(stockBoard.machine(item)), count(builds));
             }).toList();
             List<Row> rows = all.stream()
                     .filter(p -> p.active && !List.of("BASE", "FEE", "COLOR").contains(p.category))
                     .map(part -> {
                         List<String> requires = list(part.requires);
+                        // 標準構成の部品は、○△×の代わりに 1 台の個数を出す
                         List<String> marks = bases.stream()
-                                .map(base -> Compatibility.mark(strings(base), strings(part), requires).label)
+                                .map(base -> standard(base).containsKey(part.partId)
+                                        ? "標準 " + standard(base).get(part.partId)
+                                        : Compatibility.mark(strings(base), strings(part), requires).label)
                                 .toList();
                         return new Row(part.partId, part.name, part.category,
                                 count(stockBoard.part(part.partId)),
@@ -128,6 +96,18 @@ public class AdminResource {
                     }).toList();
             return matrix.data("machines", machines).data("rows", rows).render();
         });
+    }
+
+    /** 機材の標準構成 (部品ID と 1 台の個数)。"部品ID:個数" をカンマで並べて持つ。 */
+    private Map<String, Integer> standard(Part base) {
+        Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+        for (String entry : strings(base).getOrDefault("bom", "").split(",")) {
+            String[] pair = entry.trim().split(":");
+            if (pair.length == 2) {
+                counts.put(pair[0], Integer.parseInt(pair[1]));
+            }
+        }
+        return counts;
     }
 
     private static String count(Long quantity) {

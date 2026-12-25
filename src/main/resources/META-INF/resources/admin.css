@@ -34,3 +34,4 @@ button.secondary{background:transparent;color:var(--blue);border:1px solid var(-
 .matrix th,.matrix td{padding:6px 5px}
 .matrix th.mark{font-size:11px;white-space:normal;overflow-wrap:anywhere;width:6%}
 .matrix th{white-space:normal}
+.matrix td.std{font-size:12px;font-weight:700;white-space:nowrap}

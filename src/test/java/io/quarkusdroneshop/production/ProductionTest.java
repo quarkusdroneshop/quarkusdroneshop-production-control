@@ -336,9 +336,9 @@ public class ProductionTest {
 
     @Test
     @TestSecurity(user = "op", roles = "operator")
-    void 部品表に機材ごとの標準構成が出る() {
-        given().get("/admin/bom").then().statusCode(200)
-                .body(containsString("QDC_A105_Pro02"), containsString("MOTOR_HEAVY"));
+    void 対応表に標準構成の個数が出る() {
+        given().get("/admin/matrix").then().statusCode(200)
+                .body(containsString("MOTOR_HEAVY"), containsString(">標準 4</td>"));
     }
 
     @Test
