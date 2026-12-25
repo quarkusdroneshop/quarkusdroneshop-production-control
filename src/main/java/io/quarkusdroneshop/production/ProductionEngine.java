@@ -55,6 +55,10 @@ public class ProductionEngine {
     @ConfigProperty(name = "production.durations-ms")
     List<Long> durations;
 
+    /** 取り付けも取り寄せもない明細は、ラインを通さず、完成品の在庫からすぐ発送する。 */
+    @ConfigProperty(name = "production.ship-without-line", defaultValue = "true")
+    boolean shipWithoutLine;
+
     /** 通常の注文の確定納期に持たせる余裕。特急はこの範囲で追い越せる。 */
     @ConfigProperty(name = "production.promise-margin")
     Duration promiseMargin;
@@ -74,13 +78,16 @@ public class ProductionEngine {
             ProductionOrder order = ProductionOrder.findById(orderId);
             if (order == null) {
                 order = accept(orderId, command, now);
+                reply(order);
+                shipImmediately(orderId, now);
                 if ("EXPRESS".equals(order.deliveryOption)) {
                     expedite(orderId, now);
                 }
                 replan(now);
                 publishEstimates(now);
+            } else {
+                reply(order);
             }
-            reply(order);
         });
     }
 
@@ -105,16 +112,23 @@ public class ProductionEngine {
                 continue;
             }
             String color = "A10PRO".equals(part.series) ? "RED" : "WHITE";
+            List<String> partIds = line.get("partIds") instanceof List<?> list
+                    ? list.stream().map(Object::toString).toList() : List.of();
+            int extraSeconds = (Integer) line.get("extraSeconds");
+            Duration lead = leadTime(partIds);
+            // すぐ発送する明細は、棚のワークを使わない
+            boolean immediate = shipWithoutLine && extraSeconds == 0 && lead.isZero();
             // 観客の注文は、棚の数を超えた分を模擬の製造ラインに回す (F-19)
-            boolean simulated = available(color) < 1 && Boolean.TRUE.equals(command.get("audience"));
-            if (!simulated && available(color) < 1) {
+            boolean simulated = !immediate && available(color) < 1 && Boolean.TRUE.equals(command.get("audience"));
+            if (!immediate && !simulated && available(color) < 1) {
                 rejected.add(lineItemId);
                 order.reason = order.reason == null ? "OUT_OF_STOCK" : order.reason;
                 continue;
             }
-            List<String> partIds = line.get("partIds") instanceof List<?> list
-                    ? list.stream().map(Object::toString).toList() : List.of();
-            WorkOrder work = newWorkOrder(orderId, lineItemId, color, (Integer) line.get("extraSeconds"), 1);
+            WorkOrder work = newWorkOrder(orderId, lineItemId, color, extraSeconds, 1);
+            if (immediate) {
+                work.allocated = false;
+            }
             if (simulated) {
                 work.simulated = true;
                 work.allocated = false;
@@ -122,14 +136,20 @@ public class ProductionEngine {
             work.partIds = String.join(",", partIds);
             work.item = part.attributes == null ? part.partId
                     : String.valueOf(mapper.readValue(part.attributes, Map.class).getOrDefault("item", part.partId));
-            Duration wait = shortage(work);
+            if (!lead.isZero()) {
+                work.readyAt = now.plus(lead);
+            }
+            Duration wait = max(shortage(work), lead);
             if (wait.isZero()) {
                 work.holdsParts = true;
+                if (immediate) {
+                    work.state = "READY";
+                }
             } else {
                 // 補充待ち。在庫が届いたら tick で列の末尾に入れる
                 work.state = "WAITING";
                 work.plannedStartAt = now.plus(wait);
-                work.plannedEndAt = work.plannedStartAt.plusMillis(total(work));
+                work.plannedEndAt = work.plannedStartAt.plusMillis(immediate ? 0 : total(work));
                 work.planVersion = Plan.<Plan>findById(1).version;
                 publishPlan(work, now);
             }
@@ -137,6 +157,40 @@ public class ProductionEngine {
         order.result = rejected.isEmpty() ? "ACCEPTED" : "REJECTED";
         order.rejectedLines = String.join(",", rejected);
         return order;
+    }
+
+    /** 取り寄せの部品のうち、いちばん長い時間。 */
+    private Duration leadTime(List<String> partIds) {
+        Duration lead = Duration.ZERO;
+        for (String partId : partIds) {
+            Part part = Part.findById(partId);
+            if (part != null && part.attributes != null) {
+                Object seconds = mapper.readValue(part.attributes, Map.class).get("leadSeconds");
+                if (seconds != null) {
+                    lead = max(lead, Duration.ofSeconds(Long.parseLong(seconds.toString())));
+                }
+            }
+        }
+        return lead;
+    }
+
+    /** READY の指図を、ラインを通さずに完了にする。 */
+    private void shipImmediately(String orderId, Instant now) {
+        for (WorkOrder work : WorkOrder.<WorkOrder>list("state = 'READY' and orderId = ?1 order by seq", orderId)) {
+            ship(work, now);
+        }
+    }
+
+    private void ship(WorkOrder work, Instant now) {
+        work.state = "GOOD";
+        work.plannedStartAt = now;
+        work.plannedEndAt = now;
+        work.planVersion = Plan.<Plan>findById(1).version;
+        if (!parts(work).isEmpty()) {
+            consume(work, now);
+        }
+        publishResult(work, true, false, null, now);
+        publishPlan(work, now);
     }
 
     /** 足りない部品や機材があれば、補充にかかる目安。なければ 0。届いていない在庫は、あるものとする。 */
@@ -171,11 +225,15 @@ public class ProductionEngine {
     }
 
     /** 補充待ちの指図のうち、在庫がそろったものを受付順で列に入れる。 */
-    private boolean releaseWaiting() {
+    private boolean releaseWaiting(Instant now) {
         boolean released = false;
         for (WorkOrder work : WorkOrder.<WorkOrder>list("state = 'WAITING' order by seq")) {
-            if (shortage(work).isZero()) {
+            if ((work.readyAt == null || !work.readyAt.isAfter(now)) && shortage(work).isZero()) {
                 work.holdsParts = true;
+                if (shipWithoutLine && work.extraSeconds == 0) {
+                    ship(work, now);
+                    continue;
+                }
                 work.state = "PLANNED";
                 work.seq = WorkOrder.<WorkOrder>listAll().stream().mapToLong(w -> w.seq).max().orElse(0) + 1;
                 work.plannedStartAt = null;
@@ -390,7 +448,7 @@ public class ProductionEngine {
     /** 開始予定の指図の指示、再送、時間超過の検出。 */
     public synchronized void tick(Instant now) {
         tx(() -> {
-            boolean changed = releaseWaiting();
+            boolean changed = releaseWaiting(now);
             for (WorkOrder work : WorkOrder.<WorkOrder>list("state in ?1 order by seq", OPEN)) {
                 if ("PLANNED".equals(work.state) && work.plannedStartAt != null
                         && !work.plannedStartAt.isAfter(now.plusSeconds(1))) {

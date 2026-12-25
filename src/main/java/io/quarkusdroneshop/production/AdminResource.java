@@ -115,7 +115,9 @@ public class AdminResource {
                     .data("equipment", Equipment.list("order by station"))
                     .data("parts", Part.<Part>list("order by partId").stream()
                             .map(p -> Map.of("part", p, "conditions",
-                                    String.join("\n", (List<String>) mapper.readValue(p.requires, List.class))))
+                                    String.join("\n", (List<String>) mapper.readValue(p.requires, List.class)),
+                                    "lead", String.valueOf(mapper.readValue(p.attributes, Map.class)
+                                            .getOrDefault("leadSeconds", "0"))))
                             .toList());
             return page.render();
         });
@@ -137,12 +139,32 @@ public class AdminResource {
     public Response editPart(@PathParam("partId") String partId, @FormParam("price") BigDecimal price,
                              @FormParam("extraSeconds") int extraSeconds, @FormParam("active") String active,
                              @FormParam("requires") String requires,
+                             @FormParam("leadSeconds") Integer leadSeconds,
                              @HeaderParam("Sec-Fetch-Site") String site) {
         sameOrigin(site);
+        Map<String, String> attributes = leadSeconds == null ? null : withLead(partId, leadSeconds);
         run(() -> engine.updatePart(partId, new PartChange(null, null, null, price, extraSeconds, active != null,
-                null, requires == null ? null : requires.lines().map(String::trim).filter(l -> !l.isEmpty()).toList()),
+                attributes, requires == null ? null : requires.lines().map(String::trim).filter(l -> !l.isEmpty()).toList()),
                 Instant.now()));
         return back();
+    }
+
+    /** 部品の属性に、取り寄せの秒を入れる (0 は取り寄せなし)。 */
+    @SuppressWarnings("unchecked")
+    private Map<String, String> withLead(String partId, int leadSeconds) {
+        if (leadSeconds < 0 || leadSeconds > 590) {
+            throw new BadRequestException("取り寄せの時間は 0 から 590 秒です");
+        }
+        Map<String, String> attributes = new java.util.LinkedHashMap<>(QuarkusTransaction.requiringNew().call(() -> {
+            Part part = Part.findById(partId);
+            return part == null ? Map.of() : (Map<String, String>) mapper.readValue(part.attributes, Map.class);
+        }));
+        if (leadSeconds == 0) {
+            attributes.remove("leadSeconds");
+        } else {
+            attributes.put("leadSeconds", String.valueOf(leadSeconds));
+        }
+        return attributes;
     }
 
     @GET

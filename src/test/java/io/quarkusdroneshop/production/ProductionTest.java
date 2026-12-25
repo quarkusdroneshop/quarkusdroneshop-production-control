@@ -37,6 +37,8 @@ public class ProductionTest {
         @Override
         public Map<String, String> getConfigOverrides() {
             Map<String, String> config = new HashMap<>();
+            // ここの注文は追加時間が 0 なので、ラインを通す設定で確かめる (すぐ発送は ShipWithoutLineTest)
+            config.put("production.ship-without-line", "false");
             config.putAll(TestingConnector.switchIncomingChannelsToTesting("production-order", "work-order-reply",
                     "process-progress", "equipment-status", "warehouse-stock",
                     "parts-stock", "component-stock"));

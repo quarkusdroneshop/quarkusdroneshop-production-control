@@ -45,6 +45,9 @@ public class WorkOrder extends PanacheEntityBase {
     public Instant stepStartedAt;
     /** 指示した時点の計画から決める期限。過ぎても終わらなければ、判断待ちにする。 */
     public boolean express;
+    /** 取り寄せの部品が届く時刻。なければ null */
+    @Column(name = "ready_at")
+    public Instant readyAt;
     /** 使うオプション部品 (カンマ区切り) */
     @Column(name = "part_ids")
     public String partIds = "";
