@@ -55,6 +55,46 @@ public class AdminResource {
     @Inject
     StockBoard stockBoard;
 
+    @Inject
+    Template bom;
+
+    public record BomLine(String partId, String name, String category, int count, String stock, String builds) {
+    }
+
+    public record BomTable(String item, List<BomLine> lines, String builds) {
+    }
+
+    /** 機材ごとの標準構成と、今の残数で作れる台数。 */
+    @GET
+    @Path("admin/bom")
+    @Produces(MediaType.TEXT_HTML)
+    public String bomPage() {
+        return QuarkusTransaction.requiringNew().call(() -> {
+            List<BomTable> tables = Part.<Part>list("category = 'BASE' order by partId").stream().map(base -> {
+                Map<String, String> attributes = strings(base);
+                List<BomLine> lines = new java.util.ArrayList<>();
+                Long fewest = null;
+                for (String entry : attributes.getOrDefault("bom", "").split(",")) {
+                    if (entry.isBlank()) {
+                        continue;
+                    }
+                    String[] pair = entry.trim().split(":");
+                    int count = Integer.parseInt(pair[1]);
+                    Part part = Part.findById(pair[0]);
+                    Long stock = stockBoard.part(pair[0]);
+                    Long builds = stock == null ? null : stock / count;
+                    if (builds != null && (fewest == null || builds < fewest)) {
+                        fewest = builds;
+                    }
+                    lines.add(new BomLine(pair[0], part == null ? pair[0] : part.name,
+                            part == null ? "" : part.category, count, count(stock), count(builds)));
+                }
+                return new BomTable(attributes.getOrDefault("item", base.partId), lines, count(fewest));
+            }).toList();
+            return bom.data("tables", tables).render();
+        });
+    }
+
     public record Machine(String partId, String item, String stock) {
     }
 

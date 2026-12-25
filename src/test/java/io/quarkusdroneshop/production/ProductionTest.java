@@ -336,6 +336,13 @@ public class ProductionTest {
 
     @Test
     @TestSecurity(user = "op", roles = "operator")
+    void 部品表に機材ごとの標準構成が出る() {
+        given().get("/admin/bom").then().statusCode(200)
+                .body(containsString("QDC_A105_Pro02"), containsString("MOTOR_HEAVY"));
+    }
+
+    @Test
+    @TestSecurity(user = "op", roles = "operator")
     void matrixShowsCompatibilityAndStock() {
         Schema schema = new Schema.Parser().parse(
                 "{\"type\":\"record\",\"name\":\"S\",\"fields\":[{\"name\":\"partId\",\"type\":\"string\"},"

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>部品表 | Quarkus Droneshop 生産管理</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate icon" href="/favicon.ico"><link rel="stylesheet" href="/admin.css"></head>
+<body>
+<header><span class="brand"><img src="/favicon.svg" alt="" width="18" height="18">Quarkus Droneshop 生産管理</span>
+  <a href="/admin">部品と判断</a>
+  <a href="/admin/matrix">対応表と在庫</a>
+  <a href="/admin/bom" class="current">部品表</a></header>
+<main>
+<h1>部品表</h1>
+<p class="muted">機材 1 台を製造ラインで作るときの標準構成です。同じ区分のオプションを選んだ注文は、その部品に置き換わります。残数はバックオフィスの在庫数で、「―」は未受信です。</p>
+{#for t in tables}
+<section class="card"><h2>{t.item} <span class="tag">今の残数で {t.builds} 台</span></h2>
+{#if t.lines.isEmpty}<p class="muted">標準構成がありません。</p>{#else}<div class="scroll"><table>
+  <thead><tr><th>区分</th><th>部品</th><th class="num">1 台の個数</th><th class="num">残数</th><th class="num">作れる台数</th></tr></thead>
+  <tbody>
+  {#for l in t.lines}<tr><td><span class="tag">{l.category}</span></td><td>{l.name}<span class="id">{l.partId}</span></td><td class="num">{l.count}</td><td class="num">{l.stock}</td><td class="num">{l.builds}</td></tr>{/for}
+  </tbody>
+</table></div>{/if}
+</section>
+{/for}
+</main>
+</body>
+</html>
