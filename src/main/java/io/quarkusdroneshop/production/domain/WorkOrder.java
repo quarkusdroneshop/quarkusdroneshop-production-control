@@ -51,6 +51,9 @@ public class WorkOrder extends PanacheEntityBase {
     /** 使うオプション部品 (カンマ区切り) */
     @Column(name = "part_ids")
     public String partIds = "";
+    /** 製造で使う部品。標準構成とオプションを、個数の分だけ並べる。なければ part_ids を使う */
+    @Column(name = "consume_part_ids")
+    public String consumeParts;
     /** 機材の品目 */
     public String item;
     /** 部品を引き当てている */

@@ -139,6 +139,11 @@ public class ProductionEngine {
             if (!lead.isZero()) {
                 work.readyAt = now.plus(lead);
             }
+            // 完成品を棚から発送する明細は、標準部品を使わない
+            if (!immediate) {
+                Object bom = part.attributes == null ? null : mapper.readValue(part.attributes, Map.class).get("bom");
+                work.consumeParts = String.join(",", Bom.expand((String) bom, partIds, ProductionEngine::category));
+            }
             Duration wait = max(shortage(work), lead);
             if (wait.isZero()) {
                 work.holdsParts = true;
@@ -196,9 +201,10 @@ public class ProductionEngine {
     /** 足りない部品や機材があれば、補充にかかる目安。なければ 0。届いていない在庫は、あるものとする。 */
     private Duration shortage(WorkOrder work) {
         Duration wait = Duration.ZERO;
-        for (String partId : parts(work)) {
+        for (Map.Entry<String, Long> need : counts(parts(work)).entrySet()) {
+            String partId = need.getKey();
             Long stock = stockBoard.part(partId);
-            if (stock != null && stock - reserved(partId) < 1) {
+            if (stock != null && stock - reserved(partId) < need.getValue()) {
                 wait = max(wait, Duration.ofSeconds(stockBoard.restockSeconds(partId)));
             }
         }
@@ -213,11 +219,24 @@ public class ProductionEngine {
     private long reserved(String partId) {
         return WorkOrder.<WorkOrder>list("holdsParts = true").stream()
                 .filter(w -> parts(w).contains(partId) && !stockBoard.applied(partId, w.workOrderId))
-                .count();
+                .mapToLong(w -> counts(parts(w)).get(partId))
+                .sum();
     }
 
     private static List<String> parts(WorkOrder work) {
-        return work.partIds == null || work.partIds.isEmpty() ? List.of() : List.of(work.partIds.split(","));
+        String ids = work.consumeParts != null ? work.consumeParts : work.partIds;
+        return ids == null || ids.isEmpty() ? List.of() : List.of(ids.split(","));
+    }
+
+    private static Map<String, Long> counts(List<String> partIds) {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        partIds.forEach(id -> counts.merge(id, 1L, Long::sum));
+        return counts;
+    }
+
+    private static String category(String partId) {
+        Part part = Part.findById(partId);
+        return part == null ? partId : part.category;
     }
 
     private static Duration max(Duration a, Duration b) {
@@ -382,6 +401,7 @@ public class ProductionEngine {
     /** 作り直しの指図に、部品と引き当てを移す。 */
     private static void carry(WorkOrder from, WorkOrder to) {
         to.partIds = from.partIds;
+        to.consumeParts = from.consumeParts;
         to.simulated = from.simulated;
         if (to.simulated) {
             to.allocated = false;
