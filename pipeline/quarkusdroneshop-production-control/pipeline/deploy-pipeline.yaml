@@ -1,0 +1,152 @@
+# テストを通ったイメージを作り、ArgoCD の Application に設定する。
+# このアプリには品質ゲートのレポートがないので、argocd-release は自動で Sync しない (人が ArgoCD で Sync する)。
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: build-and-push-quarkusdroneshop-production-control
+  namespace: quarkusdroneshop-cicd
+  labels:
+    app: quarkusdroneshop-production-control
+    app.kubernetes.io/instance: quarkusdroneshop-production-control
+    app.kubernetes.io/part-of: quarkusdroneshop
+    tekton.dev/pipeline: build-and-push-quarkusdroneshop-production-control
+    backstage.io/kubernetes-id: quarkusdroneshop-production-control
+spec:
+  workspaces:
+    - name: shared-workspace
+    - name: maven-cache
+  tasks:
+    - name: fetch-repository
+      taskRef:
+        kind: Task
+        name: git-clone
+      params:
+        - name: url
+          value: 'https://github.com/quarkusdroneshop/quarkusdroneshop-production-control'
+        - name: subdirectory
+          value: ''
+        - name: deleteExisting
+          value: 'true'
+      workspaces:
+        - name: output
+          workspace: shared-workspace
+    - name: maven-unit-test
+      runAfter:
+        - fetch-repository
+      taskRef:
+        kind: Task
+        name: maven-no-settings21
+      params:
+        - name: CONTEXT_DIR
+          value: .
+        - name: GOALS
+          value: "clean package"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+        - name: maven-cache
+          workspace: maven-cache
+    - name: semgrep-scan
+      onError: continue
+      runAfter:
+        - maven-unit-test
+      taskRef:
+        kind: Task
+        name: semgrep-scan
+      params:
+        - name: RULES
+          value: "p/java,p/owasp-top-ten,p/secrets"
+        - name: FAIL_ON_FINDINGS
+          value: "false"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+    - name: gitleaks-scan
+      onError: continue
+      runAfter:
+        - semgrep-scan
+      taskRef:
+        kind: Task
+        name: gitleaks-scan
+      params:
+        - name: REPORT_FORMAT
+          value: "json"
+        - name: REPORT_PATH
+          value: "target/gitleaks-report.json"
+        - name: EXIT_CODE
+          value: "0"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+    - name: trivy-scan
+      onError: continue
+      runAfter:
+        - gitleaks-scan
+      taskRef:
+        kind: Task
+        name: trivy-scan
+      params:
+        - name: SCANNERS
+          value: "vuln,secret"
+        - name: EXIT_CODE
+          value: "0"
+        - name: OUTPUT_FILE
+          value: "target/trivy.txt"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+    - name: push-oc-apps
+      runAfter:
+        - trivy-scan
+      taskRef:
+        name: push-app-task
+      params:
+        - name: SCRIPT
+          value: |
+            #!/bin/bash
+            set -e
+            NS=quarkusdroneshop-demo
+            # ArgoCD が管理する Deployment と ImageStream は消さない。作り直すのは BuildConfig だけ
+            oc delete bc/production-control -n $NS || true
+            oc new-build --binary --name=production-control --image=registry.access.redhat.com/ubi10/openjdk-25:1.24 -n $NS || true
+            oc patch bc/production-control -n $NS --type=json -p '[{"op":"replace","path":"/spec/strategy/sourceStrategy/from","value":{"kind":"DockerImage","name":"registry.access.redhat.com/ubi10/openjdk-25:1.24"}}]'
+            oc start-build production-control --from-dir=target/quarkus-app/ --follow --wait -n $NS
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+    - name: argocd-release
+      runAfter:
+        - push-oc-apps
+      taskRef:
+        kind: Task
+        name: argocd-release
+      params:
+        - name: APP_NAME
+          value: production-control
+        - name: APPLICATION
+          value: quarkusdroneshop-production-control
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+---
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: build-and-push-quarkusdroneshop-production-control
+  namespace: quarkusdroneshop-cicd
+  labels:
+    app: quarkusdroneshop-production-control
+    app.kubernetes.io/instance: quarkusdroneshop-production-control
+    app.kubernetes.io/part-of: quarkusdroneshop
+    tekton.dev/pipeline: build-and-push-quarkusdroneshop-production-control
+    backstage.io/kubernetes-id: quarkusdroneshop-production-control
+spec:
+  pipelineRef:
+    name: build-and-push-quarkusdroneshop-production-control
+  workspaces:
+    - name: shared-workspace
+      persistentVolumeClaim:
+        claimName: quarkusdroneshop-production-control-shared-workspace-pvc
+    - name: maven-cache
+      persistentVolumeClaim:
+        claimName: maven-cache-pvc

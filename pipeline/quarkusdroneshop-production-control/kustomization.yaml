@@ -1,0 +1,7 @@
+# このアプリの Pipeline と PVC。共通の Task と RBAC は tekton-pipelines/common-functions を先に適用する
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - pvc/pvc.yml
+  - pipeline/deploy-pipeline.yaml
