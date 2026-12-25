@@ -2,9 +2,8 @@
 :root{--bg:#151515;--card:#212427;--line:#3c3f42;--text:#e0e0e0;--muted:#a5a8ab;--blue:#2b9af3;--red:#ee0000;--green:#5ba352;--amber:#f0ab00}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 'Red Hat Text',RedHatText,'Helvetica Neue',Helvetica,Arial,sans-serif;color-scheme:dark}
-header{display:flex;align-items:center;gap:24px;padding:0 24px;height:64px;border-bottom:1px solid var(--line);background:var(--bg)}
-header .brand{font-weight:700;font-size:16px;color:#fff}
-header .brand::before{content:'✈';color:var(--red);margin-right:8px}
+header{white-space:nowrap;overflow-x:auto;overflow-y:hidden;display:flex;align-items:center;gap:24px;padding:0 24px;height:64px;border-bottom:1px solid var(--line);background:var(--bg)}
+header .brand{display:flex;align-items:center;gap:10px;font-family:'Red Hat Display',RedHatDisplay,'Helvetica Neue',Arial,sans-serif;font-weight:700;font-size:16px;color:#fff}
 header a{color:var(--muted);text-decoration:none;line-height:61px;border-bottom:3px solid transparent}
 header a.current{color:#fff;border-bottom-color:var(--blue)}
 main{padding:24px}
