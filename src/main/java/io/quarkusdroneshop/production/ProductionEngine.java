@@ -105,7 +105,9 @@ public class ProductionEngine {
                 continue;
             }
             String color = "A10PRO".equals(part.series) ? "RED" : "WHITE";
-            if (available(color) < 1) {
+            // 観客の注文は、棚の数を超えた分を模擬の製造ラインに回す (F-19)
+            boolean simulated = available(color) < 1 && Boolean.TRUE.equals(command.get("audience"));
+            if (!simulated && available(color) < 1) {
                 rejected.add(lineItemId);
                 order.reason = order.reason == null ? "OUT_OF_STOCK" : order.reason;
                 continue;
@@ -113,6 +115,10 @@ public class ProductionEngine {
             List<String> partIds = line.get("partIds") instanceof List<?> list
                     ? list.stream().map(Object::toString).toList() : List.of();
             WorkOrder work = newWorkOrder(orderId, lineItemId, color, (Integer) line.get("extraSeconds"), 1);
+            if (simulated) {
+                work.simulated = true;
+                work.allocated = false;
+            }
             work.partIds = String.join(",", partIds);
             work.item = part.attributes == null ? part.partId
                     : String.valueOf(mapper.readValue(part.attributes, Map.class).getOrDefault("item", part.partId));
@@ -181,7 +187,7 @@ public class ProductionEngine {
 
     /** この注文の指図を、他の確定納期を超えない範囲で前に入れる。順番は seq の入れ替えで表す。 */
     private void expedite(String orderId, Instant now) {
-        List<WorkOrder> open = WorkOrder.list("state in ?1 order by seq", OPEN);
+        List<WorkOrder> open = open(false);
         List<WorkOrder> waiting = open.stream()
                 .filter(w -> "PLANNED".equals(w.state) && !w.orderId.equals(orderId)).toList();
         List<WorkOrder> group = open.stream().filter(w -> w.orderId.equals(orderId)).toList();
@@ -304,7 +310,7 @@ public class ProductionEngine {
     private void finish(WorkOrder work, Object detectedColor, Instant at, Instant now) {
         boolean good = work.color.equals(detectedColor);
         work.state = good ? "GOOD" : "DEFECT";
-        boolean rework = !good && work.attempt == 1 && available(work.color) >= 1;
+        boolean rework = !good && work.attempt == 1 && (work.simulated || available(work.color) >= 1);
         if (rework) {
             carry(work, newWorkOrder(work.orderId, work.lineItemId, work.color, work.extraSeconds, work.attempt + 1));
         }
@@ -318,6 +324,10 @@ public class ProductionEngine {
     /** 作り直しの指図に、部品と引き当てを移す。 */
     private static void carry(WorkOrder from, WorkOrder to) {
         to.partIds = from.partIds;
+        to.simulated = from.simulated;
+        if (to.simulated) {
+            to.allocated = false;
+        }
         to.item = from.item;
         to.holdsParts = from.holdsParts;
         from.holdsParts = false;
@@ -420,7 +430,7 @@ public class ProductionEngine {
         command.put("planVersion", work.planVersion);
         command.put("deliveryOption", order.deliveryOption);
         command.put("extraSeconds", work.extraSeconds);
-        command.put("simulated", false);
+        command.put("simulated", work.simulated);
         publisher.avro("cmd-work-order", work.workOrderId, "cmd-wo|" + work.workOrderId, command);
     }
 
@@ -445,7 +455,7 @@ public class ProductionEngine {
                 publishPlan(work, now);
             } else if (!"DELAY".equals(approval.type) && "RETRY".equals(decision)) {
                 work.allocated = false;
-                if (available(work.color) < 1) {
+                if (!work.simulated && available(work.color) < 1) {
                     throw new IllegalStateException("在庫がありません");
                 }
                 // 同じ番号を送り直すと工場は同じ応答を返すので、新しい指図にする
@@ -527,17 +537,25 @@ public class ProductionEngine {
     // ---- 計画と公開 ----
 
     private Planner.Result plan(List<Planner.Job> extra, Instant now) {
-        List<Planner.Job> jobs = new ArrayList<>(WorkOrder.<WorkOrder>list("state in ?1 order by seq", OPEN).stream()
+        List<Planner.Job> jobs = new ArrayList<>(open(false).stream()
                 .map(ProductionEngine::job)
                 .toList());
         jobs.addAll(extra);
         return Planner.plan(jobs, durationsMs(), now);
     }
 
+    /** 実機 (false) か模擬 (true) のラインの、終わっていない指図。受付順。 */
+    private static List<WorkOrder> open(boolean simulated) {
+        return WorkOrder.list("state in ?1 and simulated = ?2 order by seq", OPEN, simulated);
+    }
+
     private void replan(Instant now) {
         Plan plan = Plan.findById(1);
         plan.version++;
-        for (Planner.Planned planned : plan(List.of(), now).jobs()) {
+        List<Planner.Planned> schedule = new ArrayList<>(plan(List.of(), now).jobs());
+        schedule.addAll(Planner.plan(open(true).stream().map(ProductionEngine::job).toList(), durationsMs(), now)
+                .jobs());
+        for (Planner.Planned planned : schedule) {
             WorkOrder work = WorkOrder.findById(planned.id());
             work.plannedStartAt = planned.start();
             work.plannedEndAt = planned.end();
@@ -611,7 +629,7 @@ public class ProductionEngine {
         Map<String, Instant> ends = new LinkedHashMap<>();
         plan(extra, now).jobs().forEach(p -> ends.put(p.id(), p.end()));
         Map<Integer, Instant> expressEnds = new LinkedHashMap<>();
-        List<WorkOrder> open = WorkOrder.list("state in ?1 order by seq", OPEN);
+        List<WorkOrder> open = open(false);
         List<WorkOrder> waiting = open.stream().filter(w -> "PLANNED".equals(w.state)).toList();
         List<Planner.Job> fixed = open.stream().filter(w -> !"PLANNED".equals(w.state))
                 .map(ProductionEngine::job).toList();

@@ -279,6 +279,25 @@ public class ProductionTest {
         engine.progress(message, now);
     }
 
+    @Test
+    void audienceOrdersBeyondTheShelvesGoToTheSimulatedLine() {
+        // 棚の白がない状態では、通常の注文は拒否し、観客の注文は模擬の製造ラインで作る
+        io.quarkus.narayana.jta.QuarkusTransaction.requiringNew()
+                .run(() -> io.quarkusdroneshop.production.domain.Stock.deleteAll());
+        engine.order(command("normal", null, "QDC_A101"), now);
+        Map<String, Object> audience = command("audience", null, "QDC_A101");
+        audience.put("audience", true);
+        engine.order(audience, now);
+        io.quarkus.narayana.jta.QuarkusTransaction.requiringNew().run(() -> {
+            var works = io.quarkusdroneshop.production.domain.WorkOrder
+                    .<io.quarkusdroneshop.production.domain.WorkOrder>listAll();
+            org.junit.jupiter.api.Assertions.assertEquals(1, works.size());
+            org.junit.jupiter.api.Assertions.assertEquals("audience", works.get(0).orderId);
+            org.junit.jupiter.api.Assertions.assertTrue(works.get(0).simulated);
+            org.junit.jupiter.api.Assertions.assertFalse(works.get(0).allocated);
+        });
+    }
+
     private Map<String, Object> command(String orderId, Long promised, String... items) {
         List<Map<String, Object>> lines = new ArrayList<>();
         for (String item : items) {

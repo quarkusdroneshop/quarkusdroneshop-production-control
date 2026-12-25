@@ -25,6 +25,8 @@ public class WorkOrder extends PanacheEntityBase {
     public int attempt;
     public String state;
     public boolean allocated;
+    /** 模擬の製造ラインで作る (棚のワークを使わない)。 */
+    public boolean simulated;
     @Column(name = "steps_done")
     public int stepsDone;
     @Column(name = "plan_version")
