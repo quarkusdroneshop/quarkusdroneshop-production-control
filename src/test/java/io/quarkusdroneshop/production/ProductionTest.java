@@ -1,5 +1,6 @@
 package io.quarkusdroneshop.production;
 
+import org.junit.jupiter.api.AfterEach;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
@@ -399,5 +400,50 @@ public class ProductionTest {
                 .filter(m -> m.getMetadata(OutgoingKafkaRecordMetadata.class).orElseThrow().getTopic().equals(topic))
                 .map(m -> (GenericRecord) m.getPayload())
                 .toList();
+    }
+
+    // ---- データ契約の品質条件 (request.md「データ契約」)。どのテストで出たメッセージも、満たすこと ----
+
+    @AfterEach
+    void publishedDataMeetsTheContract() {
+        relay.flush();
+        for (GenericRecord r : sent("dataproduct-delivery-estimate")) {
+            assertTrue((int) r.get("whiteQty") >= 0 && (int) r.get("redQty") >= 0, r.toString());
+            assertTrue((long) r.get("expiresAt") > (long) r.get("calculatedAt"), r.toString());
+            assertTrue(!(boolean) r.get("acceptable") || r.get("earliestDueAt") != null, r.toString());
+        }
+        for (GenericRecord r : sent(PLAN)) {
+            assertPresent(r, "workOrderId");
+            assertTrue((long) r.get("plannedEndAt") >= (long) r.get("plannedStartAt"), r.toString());
+            assertTrue((int) r.get("attempt") >= 1, r.toString());
+        }
+        for (GenericRecord r : sent(RESULT)) {
+            assertPresent(r, "workOrderId");
+            assertTrue((int) r.get("goodQty") >= 0 && (int) r.get("defectQty") >= 0, r.toString());
+        }
+        for (GenericRecord r : sent("dataproduct-parts-catalog")) {
+            assertPresent(r, "partId");
+            // price は decimal (bytes)。符号は先頭のビット
+            assertTrue(((java.nio.ByteBuffer) r.get("price")).duplicate().get() >= 0, r.toString());
+            assertTrue((int) r.get("extraSeconds") >= 0, r.toString());
+        }
+    }
+
+    @Test
+    @TestSecurity(user = "op", roles = "operator")
+    void everyDataProductIsPublishedForTheContractCheck() {
+        order("o1", "QDC_A101");
+        engine.estimates(now);
+        run(works().get(0), "WHITE");
+        given().contentType("application/json").body("{\"price\":140.5,\"extraSeconds\":10,\"active\":true}")
+                .put("/api/parts/QDC_A101").then().statusCode(204);
+        relay.flush();
+        for (String topic : List.of("dataproduct-delivery-estimate", PLAN, RESULT, "dataproduct-parts-catalog")) {
+            assertFalse(sent(topic).isEmpty(), topic);
+        }
+    }
+
+    private static void assertPresent(GenericRecord record, String key) {
+        assertTrue(record.get(key) != null && !record.get(key).toString().isBlank(), record.toString());
     }
 }
