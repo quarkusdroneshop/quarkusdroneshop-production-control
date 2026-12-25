@@ -1,4 +1,5 @@
-# ArgoCD の Application。自動 Sync は設定しない。Pipeline がイメージを設定し、人が画面で Sync する。
+# ArgoCD の Application。自動 Sync は設定しない。品質ゲートを通ったときだけ Pipeline (argocd-release) が Sync する。
+# 通らないときは OutOfSync のまま止まり、人がレポートを見て判断し、画面から Sync する。
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

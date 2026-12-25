@@ -1,6 +1,5 @@
 package io.quarkusdroneshop.production;
 
-import io.quarkusdroneshop.production.domain.Part;
 
 import java.util.ArrayList;
 import java.util.List;

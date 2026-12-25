@@ -1,0 +1,39 @@
+# テスト専用の production-control-candidate。Pipeline が起動して DAST を行い、終わったら消す (ArgoCD の管理外)。
+# 本番の Kafka を読まず、定期の発行も止める。DB は Pipeline が専用のスキーマに差し替える。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+  - route.yaml
+nameSuffix: -candidate
+labels:
+  - pairs:
+      app: production-control-candidate
+    includeSelectors: true
+    includeTemplates: true
+patches:
+  - target: { kind: Deployment, name: production-control }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/name
+        value: production-control-candidate
+      - op: replace
+        path: /metadata/labels/app.kubernetes.io~1instance
+        value: quarkusdroneshop-production-control-candidate
+      - op: replace
+        path: /spec/template/metadata/labels/app.kubernetes.io~1instance
+        value: quarkusdroneshop-production-control-candidate
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: JAVA_OPTS_APPEND
+          value: >-
+            -Dquarkus.profile=prod
+            -Dquarkus.scheduler.enabled=false
+            -Dmp.messaging.incoming.production-order.enabled=false
+            -Dmp.messaging.incoming.work-order-reply.enabled=false
+            -Dmp.messaging.incoming.process-progress.enabled=false
+            -Dmp.messaging.incoming.equipment-status.enabled=false
+            -Dmp.messaging.incoming.warehouse-stock.enabled=false
+            -Dmp.messaging.incoming.parts-stock.enabled=false
+            -Dmp.messaging.incoming.component-stock.enabled=false

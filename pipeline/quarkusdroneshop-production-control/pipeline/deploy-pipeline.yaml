@@ -1,5 +1,4 @@
-# テストを通ったイメージを作り、ArgoCD の Application に設定する。
-# このアプリには品質ゲートのレポートがないので、argocd-release は自動で Sync しない (人が ArgoCD で Sync する)。
+# テストと静的検査、本番から切り離した候補の DAST を行い、品質ゲートを通ったら ArgoCD を自動で Sync する (他のアプリと同じ形)。
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
@@ -12,14 +11,27 @@ metadata:
     tekton.dev/pipeline: build-and-push-quarkusdroneshop-production-control
     backstage.io/kubernetes-id: quarkusdroneshop-production-control
 spec:
+  params:
+    - default: latest
+      description: Image Tag Value
+      name: IMAGE_TAG
+      type: string
+  results:
+    - name: report-url
+      description: Test report URL
+      value: $(tasks.pipeline-summary.results.report-url)
+    - name: argocd-url
+      description: ArgoCD の画面の、Application の URL (ゲートが失敗したときは、ここで Sync する)
+      value: $(tasks.argocd-release.results.argocd-url)
+    - name: release-decision
+      description: auto-synced (自動でリリース) / waiting-for-approval (人の承認待ち) / skipped
+      value: $(tasks.argocd-release.results.decision)
   workspaces:
     - name: shared-workspace
     - name: maven-cache
   tasks:
+
     - name: fetch-repository
-      taskRef:
-        kind: Task
-        name: git-clone
       params:
         - name: url
           value: 'https://github.com/quarkusdroneshop/quarkusdroneshop-production-control'
@@ -27,29 +39,16 @@ spec:
           value: ''
         - name: deleteExisting
           value: 'true'
+      taskRef:
+        kind: Task
+        name: git-clone
       workspaces:
         - name: output
           workspace: shared-workspace
-    - name: maven-unit-test
-      runAfter:
-        - fetch-repository
-      taskRef:
-        kind: Task
-        name: maven-no-settings21
-      params:
-        - name: CONTEXT_DIR
-          value: .
-        - name: GOALS
-          value: "clean package"
-      workspaces:
-        - name: source
-          workspace: shared-workspace
-        - name: maven-cache
-          workspace: maven-cache
+
     - name: semgrep-scan
-      onError: continue
       runAfter:
-        - maven-unit-test
+        - pmd-run
       taskRef:
         kind: Task
         name: semgrep-scan
@@ -61,6 +60,7 @@ spec:
       workspaces:
         - name: source
           workspace: shared-workspace
+
     - name: gitleaks-scan
       onError: continue
       runAfter:
@@ -78,6 +78,7 @@ spec:
       workspaces:
         - name: source
           workspace: shared-workspace
+
     - name: trivy-scan
       onError: continue
       runAfter:
@@ -95,9 +96,194 @@ spec:
       workspaces:
         - name: source
           workspace: shared-workspace
-    - name: push-oc-apps
+
+    - name: checkstyle-run
+      onError: continue
+      runAfter:
+        # maven-unit-test が `clean` で target/ を消すため、その後に実行する
+        # (並列だと checkstyle-result.xml が消え、レポートが「スキップ」になる)
+        - maven-unit-test
+      taskRef:
+        kind: Task
+        name: maven-no-settings21
+      params:
+        - name: CONTEXT_DIR
+          value: .
+        - name: GOALS
+          value: "checkstyle:check -Dcheckstyle.failsOnError=false"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+        - name: maven-cache
+          workspace: maven-cache
+
+    - name: pmd-run
+      onError: continue
+      runAfter:
+        - checkstyle-run
+      taskRef:
+        kind: Task
+        name: maven-no-settings21
+      params:
+        - name: CONTEXT_DIR
+          value: .
+        - name: GOALS
+          value: "pmd:pmd -Dpmd.failOnViolation=false"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+        - name: maven-cache
+          workspace: maven-cache
+
+    - name: maven-unit-test
+      runAfter:
+        - fetch-repository
+      taskRef:
+        kind: Task
+        name: maven-no-settings21
+      params:
+        - name: CONTEXT_DIR
+          value: .
+        - name: GOALS
+          value: "clean verify -DskipITs -Dtest=!ArchitectureTest -Dsurefire.failIfNoSpecifiedTests=false"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+        - name: maven-cache
+          workspace: maven-cache
+
+    - name: maven-arch-test
+      onError: continue
+      runAfter:
+        - maven-unit-test
+      taskRef:
+        kind: Task
+        name: maven-no-settings21
+      params:
+        - name: CONTEXT_DIR
+          value: .
+        - name: GOALS
+          value: "failsafe:integration-test failsafe:verify -Dit.test=ArchitectureTest -Dsurefire.skip=true"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+        - name: maven-cache
+          workspace: maven-cache
+
+    - name: spotbugs-run
+      onError: continue
       runAfter:
         - trivy-scan
+        - maven-arch-test
+      taskRef:
+        kind: Task
+        name: maven-no-settings21
+      params:
+        - name: CONTEXT_DIR
+          value: .
+        - name: GOALS
+          value: "spotbugs:spotbugs"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+        - name: maven-cache
+          workspace: maven-cache
+
+    - name: wapiti-scan
+      onError: continue
+      runAfter:
+        - push-oc-apps
+      taskRef:
+        kind: Task
+        name: wapiti-scan
+      params:
+        - name: APP_NAME
+          value: "production-control-candidate"
+        - name: NAMESPACE
+          value: "quarkusdroneshop-demo"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+
+    - name: generate-report
+      onError: continue
+      runAfter:
+        - wapiti-scan
+        - spotbugs-run
+      taskRef:
+        kind: Task
+        name: maven-no-settings21
+      params:
+        - name: CONTEXT_DIR
+          value: .
+        - name: GOALS
+          value: "exec:exec@generate-report"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+        - name: maven-cache
+          workspace: maven-cache
+
+    - name: print-csv-table
+      onError: continue
+      runAfter:
+        - generate-report
+      taskRef:
+        kind: Task
+        name: print-csv-table
+      params:
+        - name: TITLE
+          value: "production-control テスト結果サマリー"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+
+    - name: publish-test-report
+      runAfter:
+        - print-csv-table
+      taskRef:
+        kind: Task
+        name: publish-test-report
+      params:
+        - name: APP_NAME
+          value: production-control
+        - name: CONTEXT_DIR
+          value: .
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+
+    - name: pipeline-summary
+      runAfter:
+        - publish-test-report
+      taskRef:
+        kind: Task
+        name: pipeline-summary
+      params:
+        - name: APP_NAME
+          value: production-control
+        - name: TEST_TOTAL
+          value: $(tasks.print-csv-table.results.total-tests)
+        - name: TEST_PASSED
+          value: $(tasks.print-csv-table.results.passed)
+        - name: TEST_FAILURES
+          value: $(tasks.print-csv-table.results.failures)
+        - name: TEST_ERRORS
+          value: $(tasks.print-csv-table.results.errors)
+        - name: SEMGREP_HIGH
+          value: $(tasks.semgrep-scan.results.high)
+        - name: SEMGREP_MEDIUM
+          value: $(tasks.semgrep-scan.results.medium)
+        - name: SEMGREP_LOW
+          value: $(tasks.semgrep-scan.results.low)
+        - name: SEMGREP_TOTAL
+          value: $(tasks.semgrep-scan.results.total)
+        - name: REPORT_URL
+          value: $(tasks.publish-test-report.results.report-url)
+
+    - name: push-oc-apps
+      runAfter:
+        - maven-arch-test
       taskRef:
         name: push-app-task
       params:
@@ -106,25 +292,97 @@ spec:
             #!/bin/bash
             set -e
             NS=quarkusdroneshop-demo
-            # ArgoCD が管理する Deployment と ImageStream は消さない。作り直すのは BuildConfig だけ
+            REPO=image-registry.openshift-image-registry.svc:5000/$NS/production-control
+
+            # ── 1. イメージを作る。ArgoCD が管理する Deployment と ImageStream は消さない ──
             oc delete bc/production-control -n $NS || true
             oc new-build --binary --name=production-control --image=registry.access.redhat.com/ubi10/openjdk-25:1.24 -n $NS || true
             oc patch bc/production-control -n $NS --type=json -p '[{"op":"replace","path":"/spec/strategy/sourceStrategy/from","value":{"kind":"DockerImage","name":"registry.access.redhat.com/ubi10/openjdk-25:1.24"}}]'
             oc start-build production-control --from-dir=target/quarkus-app/ --follow --wait -n $NS
+            DIGEST=$(oc get istag production-control:latest -n $NS -o jsonpath='{.image.metadata.name}')
+            echo "ビルドしたイメージ: $REPO@$DIGEST"
+            # ── 2. candidate 専用の DB スキーマを作り直す。本番の表には触れない ──
+            SCHEMA=production_candidate
+            PGPOD=$(oc get pod -n $NS -l postgres-operator.crunchydata.com/cluster=droneshopdb,postgres-operator.crunchydata.com/role=master -o jsonpath='{.items[0].metadata.name}')
+            oc exec -n $NS $PGPOD -c database -- psql -U postgres -d productiondb -v ON_ERROR_STOP=1 \
+              -c "DROP SCHEMA IF EXISTS $SCHEMA CASCADE;" -c "CREATE SCHEMA $SCHEMA AUTHORIZATION production;"
+            PGSQL_URL=$(oc get secret production-db -n $NS -o jsonpath='{.data.url}' | base64 -d)
+            case "$PGSQL_URL" in *\?*) SEP='&' ;; *) SEP='?' ;; esac
+            CAND_URL="$PGSQL_URL${SEP}currentSchema=$SCHEMA"
+            # ── 本番から切り離した production-control-candidate を起動する (DAST の対象) ──
+            WORK=$(mktemp -d)
+            cp -r deploy $WORK/deploy
+            mkdir -p $WORK/deploy/final
+            cat > $WORK/deploy/final/kustomization.yaml <<EOK
+            apiVersion: kustomize.config.k8s.io/v1beta1
+            kind: Kustomization
+            resources:
+              - ../candidate
+            images:
+              - name: $REPO
+                newName: $REPO
+                digest: $DIGEST
+            patches:
+              - target: { kind: Deployment, name: production-control-candidate }
+                patch: |-
+                  apiVersion: apps/v1
+                  kind: Deployment
+                  metadata:
+                    name: production-control-candidate
+                  spec:
+                    template:
+                      spec:
+                        containers:
+                          - name: production-control-candidate
+                            env:
+                              - name: PGSQL_URL
+                                value: "$CAND_URL"
+                                valueFrom: null
+            EOK
+            oc delete -k deploy/candidate -n $NS --ignore-not-found=true || true
+            oc apply -k $WORK/deploy/final -n $NS
+            if ! oc rollout status deployment/production-control-candidate -n $NS --timeout=600s; then
+              oc get pods -n $NS -l app=production-control-candidate -o wide || true
+              oc logs deployment/production-control-candidate -n $NS --tail=80 || true
+              exit 1
+            fi
       workspaces:
         - name: source
           workspace: shared-workspace
+    # 品質ゲートを通ったときだけ、自動で Sync する。通らないときは、OutOfSync のまま止め、人が ArgoCD で Sync する
     - name: argocd-release
       runAfter:
-        - push-oc-apps
+        - pipeline-summary
       taskRef:
         kind: Task
         name: argocd-release
       params:
         - name: APP_NAME
           value: production-control
+        - name: NAMESPACE
+          value: quarkusdroneshop-demo
         - name: APPLICATION
           value: quarkusdroneshop-production-control
+        - name: REPORT_URL
+          value: $(tasks.pipeline-summary.results.report-url)
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+
+  finally:
+    # テスト専用の production-control-candidate と、その DB スキーマは、成功・失敗に関わらず、最後に必ず消す
+    - name: cleanup-candidate
+      taskRef:
+        kind: Task
+        name: push-app-task
+      params:
+        - name: SCRIPT
+          value: |
+            #!/bin/bash
+            NS=quarkusdroneshop-demo
+            oc delete -k deploy/candidate -n $NS --ignore-not-found=true || true
+            PGPOD=$(oc get pod -n $NS -l postgres-operator.crunchydata.com/cluster=droneshopdb,postgres-operator.crunchydata.com/role=master -o jsonpath='{.items[0].metadata.name}')
+            [ -n "$PGPOD" ] && oc exec -n $NS $PGPOD -c database -- psql -U postgres -d productiondb -c "DROP SCHEMA IF EXISTS production_candidate CASCADE;" || true
       workspaces:
         - name: source
           workspace: shared-workspace
@@ -143,6 +401,9 @@ metadata:
 spec:
   pipelineRef:
     name: build-and-push-quarkusdroneshop-production-control
+  params:
+    - name: IMAGE_TAG
+      value: latest
   workspaces:
     - name: shared-workspace
       persistentVolumeClaim:
