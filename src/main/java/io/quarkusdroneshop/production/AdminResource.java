@@ -177,7 +177,8 @@ public class AdminResource {
         sameOrigin(site);
         Map<String, String> attributes = leadSeconds == null ? null : withLead(partId, leadSeconds);
         run(() -> engine.updatePart(partId, new PartChange(null, null, null, price, extraSeconds, active != null,
-                attributes, requires == null ? null : requires.lines().map(String::trim).filter(l -> !l.isEmpty()).toList()),
+                attributes,
+                requires == null ? null : requires.lines().map(String::trim).filter(l -> !l.isEmpty()).toList()),
                 Instant.now()));
         return back();
     }
