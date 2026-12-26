@@ -245,6 +245,7 @@ public class ProductionTest {
     @TestSecurity(user = "op", roles = "operator")
     void operatorCanEditPartDetails() {
         given().get("/admin").then().statusCode(200)
+                .header("Strict-Transport-Security", containsString("max-age="))
                 .body(containsString("軸間距離"), containsString("室内の練習にも使える"));
         given().redirects().follow(false).contentType("application/x-www-form-urlencoded; charset=UTF-8")
                 .formParam("description", "説明の更新").formParam("specs", "重さ: 1 g")
