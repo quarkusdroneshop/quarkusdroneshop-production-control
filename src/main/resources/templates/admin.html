@@ -26,14 +26,39 @@
   <h2>設備</h2>
   <ul class="items">{#for e in equipment}<li class="tag">{e.station}: {e.state} {e.errorCode ?: ''}</li>{/for}</ul>
 </section>
+{#for row in parts}
+<section class="card std-panel" id="part-{row.get('part').partId}">
+  <h2>{row.get('part').name} <span class="muted">{row.get('part').partId} / {row.get('part').category}</span></h2>
+  <a class="close" href="#">閉じる</a>
+  {#if row.get('detail').description}<p>{row.get('detail').description}</p>{#else}<p class="muted">商品説明はありません。</p>{/if}
+  <table class="spec">
+    <tbody>
+    {#if row.get('detail').size}<tr><th>サイズ区分</th><td>{row.get('detail').size}</td></tr>{/if}
+    {#if row.get('detail').payload}<tr><th>最大積載量</th><td>{row.get('detail').payload} g</td></tr>{/if}
+    {#for spec in row.get('detail').specs}<tr><th>{spec.name}</th><td>{spec.value}</td></tr>{/for}
+    {#if !row.get('detail').standard.isEmpty}<tr><th>標準の構成</th><td>{#for s in row.get('detail').standard}<span class="tag">{s.key} ×{s.value}</span> {/for}</td></tr>{/if}
+    </tbody>
+  </table>
+  <p class="muted">最初に入っている説明とスペックは、デモ用の架空の値です。</p>
+  <details>
+    <summary>説明とスペックを編集</summary>
+    <form class="detail" method="post" action="/admin/parts/{row.get('part').partId}/detail">
+      <label>商品説明 (500 文字まで)<textarea name="description" rows="4" maxlength="500">{row.get('detail').description}</textarea></label>
+      <label>スペック (「項目: 値」を 1 行に 1 つ。1000 文字まで)<textarea name="specs" rows="6" maxlength="1000">{row.get('detail').specText}</textarea></label>
+      <button>保存して公開</button>
+    </form>
+  </details>
+</section>
+{/for}
 <section class="card">
   <h2>部品カタログ</h2>
+  <p class="muted">部品名を押すと、商品説明とスペックが出ます。</p>
   <div class="scroll"><table>
     <thead><tr><th>部品</th><th>系列</th><th>価格</th><th>追加秒</th><th>取り寄せ秒</th><th>有効</th><th>条件 (1 行に 1 つ)</th><th></th></tr></thead>
     <tbody>
     {#for row in parts}
     <tr>
-      <td>{row.get('part').name}<span class="id">{row.get('part').partId} / {row.get('part').category}</span></td>
+      <td><a class="part" href="#part-{row.get('part').partId}">{row.get('part').name}</a><span class="id">{row.get('part').partId} / {row.get('part').category}</span></td>
       <td><span class="tag">{row.get('part').series}</span></td>
       <td><input class="n" form="p-{row.get('part').partId}" name="price" value="{row.get('part').price}" aria-label="価格"></td>
       <td><input class="n" form="p-{row.get('part').partId}" name="extraSeconds" value="{row.get('part').extraSeconds}" aria-label="追加秒"></td>

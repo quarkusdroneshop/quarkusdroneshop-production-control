@@ -242,6 +242,25 @@ public class ProductionTest {
     }
 
     @Test
+    @TestSecurity(user = "op", roles = "operator")
+    void operatorCanEditPartDetails() {
+        given().get("/admin").then().statusCode(200)
+                .body(containsString("軸間距離"), containsString("室内の練習にも使える"));
+        given().redirects().follow(false).contentType("application/x-www-form-urlencoded; charset=UTF-8")
+                .formParam("description", "説明の更新").formParam("specs", "重さ: 1 g")
+                .post("/admin/parts/BUZZER/detail").then().statusCode(303);
+        given().get("/admin").then().statusCode(200).body(containsString("説明の更新"), containsString("<th>重さ</th>"));
+        assertTrue(sent("dataproduct-parts-catalog").stream()
+                .anyMatch(record -> record.get("attributes").toString().contains("説明の更新")));
+        given().formParam("description", "x".repeat(501)).formParam("specs", "")
+                .post("/admin/parts/BUZZER/detail").then().statusCode(400);
+        given().formParam("description", "x").formParam("specs", "")
+                .post("/admin/parts/NO_SUCH/detail").then().statusCode(404);
+        given().header("Sec-Fetch-Site", "cross-site").formParam("description", "x").formParam("specs", "")
+                .post("/admin/parts/BUZZER/detail").then().statusCode(403);
+    }
+
+    @Test
     void commandArrivesThroughTheChannel() throws IOException {
         Schema schema = new Schema.Parser().parse(
                 Thread.currentThread().getContextClassLoader().getResourceAsStream("avro/request-production-order.avsc"));

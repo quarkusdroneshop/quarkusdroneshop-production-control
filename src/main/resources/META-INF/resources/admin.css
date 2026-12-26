@@ -46,3 +46,9 @@ button.secondary{background:transparent;color:var(--blue);border:1px solid var(-
 .std-panel h2{margin-top:0}
 .std-panel .close{position:absolute;top:20px;right:24px;color:var(--blue)}
 .std-panel thead th{position:static}
+a.part{color:inherit;text-decoration:underline dotted;text-underline-offset:3px}
+.spec{width:auto;min-width:360px}
+.spec th{color:var(--muted);font-weight:400;white-space:nowrap}
+.detail label{display:block;margin:12px 0}
+.detail textarea{display:block;margin-top:4px}
+details summary{cursor:pointer;color:var(--blue);margin-top:12px}

@@ -15,6 +15,7 @@ import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.FormParam;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
@@ -149,11 +150,67 @@ public class AdminResource {
                     .data("parts", Part.<Part>list("order by partId").stream()
                             .map(p -> Map.of("part", p, "conditions",
                                     String.join("\n", (List<String>) mapper.readValue(p.requires, List.class)),
-                                    "lead", String.valueOf(mapper.readValue(p.attributes, Map.class)
-                                            .getOrDefault("leadSeconds", "0"))))
+                                    "lead", strings(p).getOrDefault("leadSeconds", "0"),
+                                    "detail", detail(p)))
                             .toList());
             return page.render();
         });
+    }
+
+    /** 部品の詳細。スペックは "項目: 値" を 1 行に 1 つ持つ。 */
+    private Detail detail(Part part) {
+        Map<String, String> attributes = strings(part);
+        List<Spec> specs = attributes.getOrDefault("specs", "").lines().filter(line -> !line.isBlank()).map(line -> {
+            String[] pair = line.split("[:：]", 2);
+            return pair.length == 2 ? new Spec(pair[0].trim(), pair[1].trim()) : new Spec(line.trim(), "");
+        }).toList();
+        return new Detail(attributes.getOrDefault("description", ""), attributes.getOrDefault("specs", ""), specs,
+                attributes.getOrDefault("size", ""), attributes.getOrDefault("payload", ""),
+                List.copyOf(standard(part).entrySet()));
+    }
+
+    public record Spec(String name, String value) {
+    }
+
+    public record Detail(String description, String specText, List<Spec> specs, String size, String payload,
+                         List<Map.Entry<String, Integer>> standard) {
+    }
+
+    @POST
+    @Path("admin/parts/{partId}/detail")
+    @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+    public Response editDetail(@PathParam("partId") String partId, @FormParam("description") String description,
+                               @FormParam("specs") String specs, @HeaderParam("Sec-Fetch-Site") String site) {
+        sameOrigin(site);
+        String text = text(description);
+        String specText = text(specs);
+        if (text.length() > 500 || specText.length() > 1000) {
+            throw new BadRequestException("商品説明は 500 文字まで、スペックは 1000 文字までです");
+        }
+        PartChange change = QuarkusTransaction.requiringNew().call(() -> {
+            Part part = Part.findById(partId);
+            if (part == null) {
+                throw new NotFoundException();
+            }
+            Map<String, String> attributes = new java.util.LinkedHashMap<>(strings(part));
+            put(attributes, "description", text);
+            put(attributes, "specs", specText);
+            return new PartChange(null, null, null, part.price, part.extraSeconds, part.active, attributes, null);
+        });
+        run(() -> engine.updatePart(partId, change, Instant.now()));
+        return Response.seeOther(URI.create("/admin#part-" + partId)).build();
+    }
+
+    private static String text(String value) {
+        return value == null ? "" : value.replace("\r\n", "\n").strip();
+    }
+
+    private static void put(Map<String, String> attributes, String name, String value) {
+        if (value.isEmpty()) {
+            attributes.remove(name);
+        } else {
+            attributes.put(name, value);
+        }
     }
 
     @POST
