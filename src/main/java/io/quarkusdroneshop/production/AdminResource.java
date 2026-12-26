@@ -31,6 +31,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /** 承認画面と、部品カタログの更新。operator ロールが必要。 */
 @Path("/")
@@ -55,7 +56,12 @@ public class AdminResource {
     @Inject
     StockBoard stockBoard;
 
-    public record Machine(String partId, String item, String stock, String builds) {
+    public record Machine(String partId, String item, String stock, String builds, List<Standard> standard,
+                          int standardTotal) {
+    }
+
+    /** 標準構成の 1 行。 */
+    public record Standard(String category, String name, String partId, int count) {
     }
 
     public record Row(String partId, String name, String category, String stock, String conditions,
@@ -78,7 +84,14 @@ public class AdminResource {
                         .filter(need -> stockBoard.part(need.getKey()) != null)
                         .map(need -> stockBoard.part(need.getKey()) / need.getValue())
                         .min(Long::compare).orElse(null);
-                return new Machine(base.partId, item, count(stockBoard.machine(item)), count(builds));
+                Map<String, Part> byId = all.stream().collect(Collectors.toMap(p -> p.partId, p -> p));
+                List<Standard> parts = standard(base).entrySet().stream().map(need -> {
+                    Part part = byId.get(need.getKey());
+                    return new Standard(part == null ? "" : part.category, part == null ? need.getKey() : part.name,
+                            need.getKey(), need.getValue());
+                }).toList();
+                return new Machine(base.partId, item, count(stockBoard.machine(item)), count(builds), parts,
+                        parts.stream().mapToInt(Standard::count).sum());
             }).toList();
             List<Row> rows = all.stream()
                     .filter(p -> p.active && !List.of("BASE", "FEE", "COLOR").contains(p.category))

@@ -34,4 +34,15 @@ button.secondary{background:transparent;color:var(--blue);border:1px solid var(-
 .matrix th,.matrix td{padding:6px 5px}
 .matrix th.mark{font-size:11px;white-space:normal;overflow-wrap:anywhere;width:6%}
 .matrix th{white-space:normal}
-.matrix td.std{font-size:12px;font-weight:700;white-space:nowrap}
+/* ○△× は字が小さく見えるので、「標準 N」と見た目がそろう大きさにする */
+.matrix td.mark{line-height:20px}
+.matrix td.ok,.matrix td.ng{font-size:22px}
+.matrix td.cond{font-size:12px}
+.matrix td.std{font-size:12px;font-weight:400;white-space:nowrap}
+
+.matrix td.std a,.matrix th.mark a{color:inherit;text-decoration:underline dotted;text-underline-offset:3px}
+.std-panel{display:none;position:relative;scroll-margin-top:12px}
+.std-panel:target{display:block}
+.std-panel h2{margin-top:0}
+.std-panel .close{position:absolute;top:20px;right:24px;color:var(--blue)}
+.std-panel thead th{position:static}

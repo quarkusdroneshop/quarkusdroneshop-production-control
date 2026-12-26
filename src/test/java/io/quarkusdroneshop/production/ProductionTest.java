@@ -338,7 +338,15 @@ public class ProductionTest {
     @TestSecurity(user = "op", roles = "operator")
     void 対応表に標準構成の個数が出る() {
         given().get("/admin/matrix").then().statusCode(200)
-                .body(containsString("MOTOR_HEAVY"), containsString(">標準 4</td>"));
+                .body(containsString("MOTOR_HEAVY"), containsString(">標準 4</a></td>"), containsString("title=\"QDC_A105_Pro02 の標準構成を表示\">標準 4</a>"));
+    }
+
+    @Test
+    @TestSecurity(user = "op", roles = "operator")
+    void 機体の見出しから標準構成を開ける() {
+        given().get("/admin/matrix").then().statusCode(200)
+                .body(containsString("href=\"#std-QDC_A103\""), containsString("id=\"std-QDC_A103\""),
+                        containsString("QDC_A103 の標準構成"), containsString("部品 13 個"), containsString("×4"));
     }
 
     @Test

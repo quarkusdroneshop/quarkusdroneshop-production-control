@@ -8,15 +8,26 @@
 <main>
 <h1>機材とパーツの対応表</h1>
 <p class="muted"><strong>標準 N</strong> は、製造ラインで 1 台作るときに使う個数です。同じ区分のほかの部品を選んだ注文は、置き換わります。<br><span class="ok">○</span> 付けられる / <span class="cond">△</span> ほかの部品しだい / <span class="ng">×</span> 付けられない。残数はバックオフィスの在庫数で、「―」は未受信です。</p>
+<p class="muted">機体の見出しを押すと、標準構成の一覧が出ます。</p>
+{#for m in machines}
+<section class="card std-panel" id="std-{m.partId}">
+  <h2>{m.item} の標準構成 <span class="muted">部品 {m.standardTotal} 個</span></h2>
+  <a class="close" href="#">閉じる</a>
+  <table>
+    <thead><tr><th>区分</th><th>標準の部品</th><th class="num">1 台の個数</th></tr></thead>
+    <tbody>{#for s in m.standard}<tr><td><span class="tag">{s.category}</span></td><td>{s.name}<span class="id">{s.partId}</span></td><td class="num">×{s.count}</td></tr>{/for}</tbody>
+  </table>
+</section>
+{/for}
 <section class="card"><div class="scroll"><table class="matrix">
   <thead>
-    <tr><th>区分</th><th>部品</th><th class="num">部品の残数</th>{#for m in machines}<th class="mark">{m.item}</th>{/for}<th>ほかの条件</th></tr>
+    <tr><th>区分</th><th>部品</th><th class="num">部品の残数</th>{#for m in machines}<th class="mark"><a href="#std-{m.partId}" title="標準構成を表示">{m.item}</a></th>{/for}<th>ほかの条件</th></tr>
     <tr class="sub"><th colspan="3">機材の残数</th>{#for m in machines}<th class="mark">{m.stock}</th>{/for}<th></th></tr>
     <tr class="sub"><th colspan="3">標準部品で作れる台数</th>{#for m in machines}<th class="mark">{m.builds}</th>{/for}<th></th></tr>
   </thead>
   <tbody>
   {#for r in rows}
-    <tr><td><span class="tag">{r.category}</span></td><td>{r.name}<span class="id">{r.partId}</span></td><td class="num">{r.stock}</td>{#for mark in r.marks}<td class="mark {#if mark == '○'}ok{#else if mark == '△'}cond{#else if mark == '×'}ng{#else}std{/if}">{mark}</td>{/for}<td class="muted">{r.conditions}</td></tr>
+    <tr><td><span class="tag">{r.category}</span></td><td>{r.name}<span class="id">{r.partId}</span></td><td class="num">{r.stock}</td>{#for mark in r.marks}<td class="mark {#if mark == '○'}ok{#else if mark == '△'}cond{#else if mark == '×'}ng{#else}std{/if}">{#if mark.startsWith('標準')}<a href="#std-{machines.get(mark_index).partId}" title="{machines.get(mark_index).item} の標準構成を表示">{mark}</a>{#else}{mark}{/if}</td>{/for}<td class="muted">{r.conditions}</td></tr>
   {/for}
   </tbody>
 </table></div></section>
