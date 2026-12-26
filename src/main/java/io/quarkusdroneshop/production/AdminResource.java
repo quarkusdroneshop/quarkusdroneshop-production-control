@@ -165,7 +165,7 @@ public class AdminResource {
             return pair.length == 2 ? new Spec(pair[0].trim(), pair[1].trim()) : new Spec(line.trim(), "");
         }).toList();
         return new Detail(attributes.getOrDefault("description", ""), attributes.getOrDefault("specs", ""), specs,
-                attributes.getOrDefault("size", ""), attributes.getOrDefault("payload", ""),
+                attributes.getOrDefault("size", ""), attributes.getOrDefault("payload", ""), image(part),
                 List.copyOf(standard(part).entrySet()));
     }
 
@@ -173,7 +173,19 @@ public class AdminResource {
     }
 
     public record Detail(String description, String specText, List<Spec> specs, String size, String payload,
-                         List<Map.Entry<String, Integer>> standard) {
+                         String image, List<Map.Entry<String, Integer>> standard) {
+    }
+
+    /** 商品画像。機体は機種の絵、部品は部品の絵 (なければ区分の絵)。絵がなければ空。 */
+    private static String image(Part part) {
+        List<String> names = "BASE".equals(part.category) ? List.of("base/" + part.partId)
+                : List.of("part/" + part.partId, "part/" + part.category);
+        return names.stream()
+                .filter(name -> name.matches("[a-z]+/[A-Za-z0-9_]+"))
+                .map(name -> "images/" + name + ".svg")
+                .filter(path -> Thread.currentThread().getContextClassLoader()
+                        .getResource("META-INF/resources/" + path) != null)
+                .findFirst().map(path -> "/" + path).orElse("");
     }
 
     @POST

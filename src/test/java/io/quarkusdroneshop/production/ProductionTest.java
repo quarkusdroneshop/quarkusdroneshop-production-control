@@ -247,6 +247,9 @@ public class ProductionTest {
         given().get("/admin").then().statusCode(200)
                 .header("Strict-Transport-Security", containsString("max-age="))
                 .body(containsString("軸間距離"), containsString("室内の練習にも使える"));
+        given().get("/admin").then().body(containsString("/images/base/QDC_A105_Pro02.svg"),
+                containsString("/images/part/CAMERA_4K.svg"), containsString("/images/part/BUZZER.svg"));
+        given().get("/images/base/QDC_A105_Pro02.svg").then().statusCode(200);
         given().redirects().follow(false).contentType("application/x-www-form-urlencoded; charset=UTF-8")
                 .formParam("description", "説明の更新").formParam("specs", "重さ: 1 g")
                 .post("/admin/parts/BUZZER/detail").then().statusCode(303);

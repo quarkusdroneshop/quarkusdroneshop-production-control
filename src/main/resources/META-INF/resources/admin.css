@@ -47,8 +47,20 @@ button.secondary{background:transparent;color:var(--blue);border:1px solid var(-
 .std-panel .close{position:absolute;top:20px;right:24px;color:var(--blue)}
 .std-panel thead th{position:static}
 a.part{color:inherit;text-decoration:underline dotted;text-underline-offset:3px}
-.spec{width:auto;min-width:360px}
+.spec{width:100%;align-self:start}
 .spec th{color:var(--muted);font-weight:400;white-space:nowrap}
 .detail label{display:block;margin:12px 0}
 .detail textarea{display:block;margin-top:4px}
 details summary{cursor:pointer;color:var(--blue);margin-top:12px}
+/* 部品の詳細のポップアップ。スクリプトは使わず、#part-ID で開く */
+.popup{display:none;position:fixed;inset:0;z-index:10;align-items:center;justify-content:center;padding:16px}
+.popup:target{display:flex}
+.backdrop{position:absolute;inset:0;background:rgba(0,0,0,.66)}
+.dialog{position:relative;width:920px;max-width:100%;max-height:100%;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:22px 26px;box-shadow:0 12px 40px #000}
+.dialog h2{font-size:20px;margin:0 40px 16px 0}
+.dialog h2 span{font-size:13px}
+.dialog .close{position:absolute;top:18px;right:22px;color:var(--blue);font-size:20px;text-decoration:none}
+.columns{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:24px}
+.picture{background:#f2f2f2;border-radius:4px;height:270px;display:flex;align-items:center;justify-content:center}
+.picture img{width:96%;height:96%;object-fit:contain}
+@media (max-width:760px){.columns{grid-template-columns:minmax(0,1fr)}}

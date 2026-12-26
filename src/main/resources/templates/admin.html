@@ -27,28 +27,36 @@
   <ul class="items">{#for e in equipment}<li class="tag">{e.station}: {e.state} {e.errorCode ?: ''}</li>{/for}</ul>
 </section>
 {#for row in parts}
-<section class="card std-panel" id="part-{row.get('part').partId}">
-  <h2>{row.get('part').name} <span class="muted">{row.get('part').partId} / {row.get('part').category}</span></h2>
-  <a class="close" href="#">閉じる</a>
-  {#if row.get('detail').description}<p>{row.get('detail').description}</p>{#else}<p class="muted">商品説明はありません。</p>{/if}
-  <table class="spec">
-    <tbody>
-    {#if row.get('detail').size}<tr><th>サイズ区分</th><td>{row.get('detail').size}</td></tr>{/if}
-    {#if row.get('detail').payload}<tr><th>最大積載量</th><td>{row.get('detail').payload} g</td></tr>{/if}
-    {#for spec in row.get('detail').specs}<tr><th>{spec.name}</th><td>{spec.value}</td></tr>{/for}
-    {#if !row.get('detail').standard.isEmpty}<tr><th>標準の構成</th><td>{#for s in row.get('detail').standard}<span class="tag">{s.key} ×{s.value}</span> {/for}</td></tr>{/if}
-    </tbody>
-  </table>
-  <p class="muted">最初に入っている説明とスペックは、デモ用の架空の値です。</p>
-  <details>
-    <summary>説明とスペックを編集</summary>
-    <form class="detail" method="post" action="/admin/parts/{row.get('part').partId}/detail">
-      <label>商品説明 (500 文字まで)<textarea name="description" rows="4" maxlength="500">{row.get('detail').description}</textarea></label>
-      <label>スペック (「項目: 値」を 1 行に 1 つ。1000 文字まで)<textarea name="specs" rows="6" maxlength="1000">{row.get('detail').specText}</textarea></label>
-      <button>保存して公開</button>
-    </form>
-  </details>
-</section>
+<div class="popup" id="part-{row.get('part').partId}" role="dialog" aria-labelledby="title-{row.get('part').partId}">
+  <a class="backdrop" href="#closed" tabindex="-1" aria-hidden="true"></a>
+  <div class="dialog">
+    <a class="close" href="#closed" aria-label="閉じる">✕</a>
+    <h2 id="title-{row.get('part').partId}">{row.get('part').name} <span class="muted">{row.get('part').category} / {row.get('part').series}　${row.get('part').price}</span></h2>
+    <div class="columns">
+      <div>
+        {#if row.get('detail').image}<div class="picture"><img src="{row.get('detail').image}" alt="{row.get('part').name} のイラスト" loading="lazy"></div>{/if}
+        {#if row.get('detail').description}<p>{row.get('detail').description}</p>{#else}<p class="muted">商品説明はありません。</p>{/if}
+      </div>
+      <table class="spec">
+        <tbody>
+        {#if row.get('detail').size}<tr><th>サイズ区分</th><td>{row.get('detail').size}</td></tr>{/if}
+        {#if row.get('detail').payload}<tr><th>最大積載量</th><td>{row.get('detail').payload} g</td></tr>{/if}
+        {#for spec in row.get('detail').specs}<tr><th>{spec.name}</th><td>{spec.value}</td></tr>{/for}
+        </tbody>
+      </table>
+    </div>
+    {#if !row.get('detail').standard.isEmpty}<p class="muted">標準の構成</p><div>{#for s in row.get('detail').standard}<span class="tag">{s.key} ×{s.value}</span> {/for}</div>{/if}
+    <p class="muted">最初に入っている説明とスペックは、デモ用の架空の値です。</p>
+    <details>
+      <summary>説明とスペックを編集</summary>
+      <form class="detail" method="post" action="/admin/parts/{row.get('part').partId}/detail">
+        <label>商品説明 (500 文字まで)<textarea name="description" rows="4" maxlength="500">{row.get('detail').description}</textarea></label>
+        <label>スペック (「項目: 値」を 1 行に 1 つ。1000 文字まで)<textarea name="specs" rows="6" maxlength="1000">{row.get('detail').specText}</textarea></label>
+        <button>保存して公開</button>
+      </form>
+    </details>
+  </div>
+</div>
 {/for}
 <section class="card">
   <h2>部品カタログ</h2>
