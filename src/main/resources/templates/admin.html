@@ -46,7 +46,6 @@
       </table>
     </div>
     {#if !row.get('detail').standard.isEmpty}<p class="muted">標準の構成</p><div>{#for s in row.get('detail').standard}<span class="tag">{s.key} ×{s.value}</span> {/for}</div>{/if}
-    <p class="muted">最初に入っている説明とスペックは、デモ用の架空の値です。</p>
     <details>
       <summary>説明とスペックを編集</summary>
       <form class="detail" method="post" action="/admin/parts/{row.get('part').partId}/detail">

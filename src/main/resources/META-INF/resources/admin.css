@@ -41,11 +41,6 @@ button.secondary{background:transparent;color:var(--blue);border:1px solid var(-
 .matrix td.std{font-size:12px;font-weight:400;white-space:nowrap}
 
 .matrix td.std a,.matrix th.mark a{color:inherit;text-decoration:underline dotted;text-underline-offset:3px}
-.std-panel{display:none;position:relative;scroll-margin-top:12px}
-.std-panel:target{display:block}
-.std-panel h2{margin-top:0}
-.std-panel .close{position:absolute;top:20px;right:24px;color:var(--blue)}
-.std-panel thead th{position:static}
 a.part{color:inherit;text-decoration:underline dotted;text-underline-offset:3px}
 .spec{width:100%;align-self:start}
 .spec th{color:var(--muted);font-weight:400;white-space:nowrap}
@@ -70,3 +65,5 @@ tr.group{scroll-margin-top:38px}
 tr.group th span{font-weight:400;font-size:12px}
 .groups{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .groups a{color:var(--blue);text-decoration:none}
+.dialog.narrow{width:640px}
+.dialog thead th{position:static}

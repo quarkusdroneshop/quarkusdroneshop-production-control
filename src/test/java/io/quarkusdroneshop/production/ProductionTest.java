@@ -252,6 +252,7 @@ public class ProductionTest {
         String page = given().get("/admin").then().body(containsString("/admin.css?v="),
                 containsString("id=\"cat-BASE\"")).extract().body().asString();
         assertTrue(page.indexOf("id=\"cat-BASE\"") < page.indexOf("id=\"cat-FRAME\""));
+        given().get("/admin/matrix").then().body(containsString("class=\"popup\" id=\"std-QDC_A101\""));
         given().get("/images/base/QDC_A105_Pro02.svg").then().statusCode(200);
         given().redirects().follow(false).contentType("application/x-www-form-urlencoded; charset=UTF-8")
                 .formParam("description", "説明の更新").formParam("specs", "重さ: 1 g")

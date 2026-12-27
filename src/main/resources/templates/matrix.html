@@ -10,14 +10,17 @@
 <p class="muted"><strong>標準 N</strong> は、製造ラインで 1 台作るときに使う個数です。同じ区分のほかの部品を選んだ注文は、置き換わります。<br><span class="ok">○</span> 付けられる / <span class="cond">△</span> ほかの部品しだい / <span class="ng">×</span> 付けられない。残数はバックオフィスの在庫数で、「―」は未受信です。</p>
 <p class="muted">機体の見出しを押すと、標準構成の一覧が出ます。</p>
 {#for m in machines}
-<section class="card std-panel" id="std-{m.partId}">
-  <h2>{m.item} の標準構成 <span class="muted">部品 {m.standardTotal} 個</span></h2>
-  <a class="close" href="#">閉じる</a>
+<div class="popup" id="std-{m.partId}" role="dialog" aria-labelledby="title-{m.partId}">
+  <a class="backdrop" href="#closed" tabindex="-1" aria-hidden="true"></a>
+  <div class="dialog narrow">
+  <a class="close" href="#closed" aria-label="閉じる">✕</a>
+  <h2 id="title-{m.partId}">{m.item} の標準構成 <span class="muted">部品 {m.standardTotal} 個</span></h2>
   <table>
     <thead><tr><th>区分</th><th>標準の部品</th><th class="num">1 台の個数</th></tr></thead>
     <tbody>{#for s in m.standard}<tr><td><span class="tag">{s.category}</span></td><td>{s.name}<span class="id">{s.partId}</span></td><td class="num">×{s.count}</td></tr>{/for}</tbody>
   </table>
-</section>
+  </div>
+</div>
 {/for}
 <section class="card"><div class="scroll"><table class="matrix">
   <thead>
