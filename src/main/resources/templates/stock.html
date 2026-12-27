@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="ja">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>在庫と補充 | Quarkus Droneshop 生産管理</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate icon" href="/favicon.ico"><link rel="stylesheet" href="/admin.css?v={css}"></head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>在庫 | Quarkus Droneshop 生産管理</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate icon" href="/favicon.ico"><link rel="stylesheet" href="/admin.css?v={css}"></head>
 <body>
 <header><span class="brand"><img src="/favicon.svg" alt="" width="18" height="18">Quarkus Droneshop 生産管理</span>
-  <a href="/admin">部品と判断</a>
-  <a href="/admin/matrix">対応表と在庫</a>
-  <a href="/admin/stock" class="current">在庫と補充{#if !orders.isEmpty} <span class="badge">{orders.size}</span>{/if}</a></header>
+  <a href="/admin">部品</a>
+  <a href="/admin/matrix">対応表</a>
+  <a href="/admin/stock" class="current">在庫{#if !orders.isEmpty} <span class="badge">{orders.size}</span>{/if}</a></header>
 <main class="narrow">
 <h1>在庫と補充</h1>
 {#if sent}<p class="notice">受け付けました。在庫の数は、反映まで少し時間がかかります。</p>{/if}
