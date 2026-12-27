@@ -25,14 +25,19 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.zip.CRC32;
 
 /** 承認画面と、部品カタログの更新。operator ロールが必要。 */
 @Path("/")
@@ -108,7 +113,7 @@ public class AdminResource {
                                 count(stockBoard.part(part.partId)),
                                 String.join(" / ", Compatibility.others(requires)), marks);
                     }).toList();
-            return matrix.data("machines", machines).data("rows", rows).render();
+            return matrix.data("css", CSS_VERSION).data("machines", machines).data("rows", rows).render();
         });
     }
 
@@ -144,17 +149,61 @@ public class AdminResource {
     @Produces(MediaType.TEXT_HTML)
     public String page() {
         return QuarkusTransaction.requiringNew().call(() -> {
+            List<Map<String, Object>> rows = Part.<Part>list("order by partId").stream()
+                    .map(p -> Map.of("part", p, "conditions",
+                            String.join("\n", (List<String>) mapper.readValue(p.requires, List.class)),
+                            "lead", strings(p).getOrDefault("leadSeconds", "0"),
+                            "detail", detail(p)))
+                    .toList();
             TemplateInstance page = admin
+                    .data("css", CSS_VERSION)
+                    .data("groups", groups(rows))
                     .data("approvals", Approval.list("decision is null order by createdAt"))
                     .data("equipment", Equipment.list("order by station"))
-                    .data("parts", Part.<Part>list("order by partId").stream()
-                            .map(p -> Map.of("part", p, "conditions",
-                                    String.join("\n", (List<String>) mapper.readValue(p.requires, List.class)),
-                                    "lead", strings(p).getOrDefault("leadSeconds", "0"),
-                                    "detail", detail(p)))
-                            .toList());
+                    .data("parts", rows);
             return page.render();
         });
+    }
+
+    /** 区分の表示名と並び順。ドローン本体を先頭にする。表にない区分は、区分の名前のまま後ろに出す。 */
+    private static final List<Map.Entry<String, String>> CATEGORIES = List.of(
+            Map.entry("BASE", "ドローン本体"), Map.entry("FRAME", "フレーム"), Map.entry("MOTOR", "モーター"),
+            Map.entry("PROP", "プロペラ"), Map.entry("GUARD", "プロペラガード"), Map.entry("BATTERY", "バッテリー"),
+            Map.entry("ESC", "ESC"), Map.entry("FC", "フライトコントローラー"), Map.entry("CANOPY", "キャノピー"),
+            Map.entry("CAMERA", "カメラ"), Map.entry("SENSOR", "センサー"), Map.entry("LED", "LED"),
+            Map.entry("BUZZER", "ブザー"), Map.entry("STORAGE", "SD カード"), Map.entry("PAD", "ランディングパッド"),
+            Map.entry("CONTROLLER", "送信機"), Map.entry("GOGGLES", "ゴーグル"), Map.entry("SPARE", "予備バッテリー"),
+            Map.entry("CHARGER", "充電器"), Map.entry("CASE", "ケース"), Map.entry("CARE", "保証サービス"),
+            Map.entry("COLOR", "外装色"), Map.entry("FEE", "料金"));
+
+    /** スタイルシートの中身が変わると URL も変わるようにする (ブラウザーは CSS を 1 日持ち続ける)。 */
+    private static final String CSS_VERSION = version("META-INF/resources/admin.css");
+
+    private static String version(String resource) {
+        try (InputStream in = Thread.currentThread().getContextClassLoader().getResourceAsStream(resource)) {
+            CRC32 crc = new CRC32();
+            crc.update(in.readAllBytes());
+            return Long.toHexString(crc.getValue());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public record Group(String id, String label, List<Map<String, Object>> rows) {
+    }
+
+    private static List<Group> groups(List<Map<String, Object>> rows) {
+        Map<String, List<Map<String, Object>>> byCategory = rows.stream().collect(
+                Collectors.groupingBy(row -> ((Part) row.get("part")).category));
+        List<Group> groups = new java.util.ArrayList<>();
+        for (Map.Entry<String, String> category : CATEGORIES) {
+            List<Map<String, Object>> found = byCategory.remove(category.getKey());
+            if (found != null) {
+                groups.add(new Group(category.getKey(), category.getValue(), found));
+            }
+        }
+        new TreeMap<>(byCategory).forEach((category, found) -> groups.add(new Group(category, category, found)));
+        return groups;
     }
 
     /** 部品の詳細。スペックは "項目: 値" を 1 行に 1 つ持つ。 */

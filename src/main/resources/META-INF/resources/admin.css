@@ -64,3 +64,9 @@ details summary{cursor:pointer;color:var(--blue);margin-top:12px}
 .picture{background:#f2f2f2;border-radius:4px;height:270px;display:flex;align-items:center;justify-content:center}
 .picture img{width:96%;height:96%;object-fit:contain}
 @media (max-width:760px){.columns{grid-template-columns:minmax(0,1fr)}}
+/* 部品カタログの区分 */
+tr.group th{background:#2f3337;color:#fff;font-size:15px;padding-top:12px;border-left:3px solid var(--blue)}
+tr.group{scroll-margin-top:38px}
+tr.group th span{font-weight:400;font-size:12px}
+.groups{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.groups a{color:var(--blue);text-decoration:none}
