@@ -61,6 +61,9 @@ public class ProductionTest {
     @Connector("smallrye-testing")
     TestingConnector connector;
 
+    @Inject
+    RestockService restocks;
+
     Instant now = Instant.parse("2026-12-24T00:00:00Z");
 
     @BeforeEach
@@ -266,6 +269,45 @@ public class ProductionTest {
                 .post("/admin/parts/NO_SUCH/detail").then().statusCode(404);
         given().header("Sec-Fetch-Site", "cross-site").formParam("description", "x").formParam("specs", "")
                 .post("/admin/parts/BUZZER/detail").then().statusCode(403);
+    }
+
+    @Test
+    @TestSecurity(user = "op", roles = "operator")
+    void restockOrderIsApprovedOnlyOnceAndSentToInventory() {
+        QuarkusTransaction.requiringNew().run(() -> RestockOrder.deleteAll());
+        Map<String, Object> request = Map.of("requestId", "r1", "kind", "PART", "itemId", "CAMERA_4K",
+                "quantity", 50, "requestedAt", now.toEpochMilli());
+        restocks.receive(request);
+        restocks.receive(request);
+        relay.flush();
+        assertEquals(1, (long) QuarkusTransaction.requiringNew().call(() -> RestockOrder.count()));
+        assertEquals("PENDING", sent("response-restock-order").get(0).get("state").toString());
+        assertTrue(sent("request-parts-restock").isEmpty());
+        given().get("/admin/stock").then().statusCode(200).body(containsString("承認待ち 1 件"),
+                containsString("4K ジンバルカメラ"));
+
+        given().redirects().follow(false).formParam("decision", "APPROVE").formParam("quantity", 40)
+                .post("/admin/restock-orders/r1").then().statusCode(303);
+        given().formParam("decision", "APPROVE").formParam("quantity", 40)
+                .post("/admin/restock-orders/r1").then().statusCode(400);
+        List<GenericRecord> restock = sent("request-parts-restock");
+        assertEquals(1, restock.size());
+        assertEquals(40, restock.get(0).get("quantity"));
+        assertEquals("APPROVED", sent("response-restock-order").getLast().get("state").toString());
+    }
+
+    @Test
+    @TestSecurity(user = "op", roles = "operator")
+    void operatorCanRestockAndEmptyDirectly() {
+        QuarkusTransaction.requiringNew().run(() -> RestockOrder.deleteAll());
+        given().redirects().follow(false).formParam("action", "empty")
+                .post("/admin/stock/item/QDC_A101").then().statusCode(303);
+        assertEquals(0, sent("request-inventory-restock").get(0).get("quantity"));
+        given().formParam("action", "restock").post("/admin/stock/part/BUZZER").then().statusCode(400);
+        given().header("Sec-Fetch-Site", "cross-site").formParam("action", "empty")
+                .post("/admin/stock/part/BUZZER").then().statusCode(403);
+        given().get("/admin/stock?kind=item").then().statusCode(200).body(containsString("在庫切れにする"));
+        given().get("/admin/stock?filter=short&q=zzz").then().statusCode(200).body(containsString("ありません"));
     }
 
     @Test

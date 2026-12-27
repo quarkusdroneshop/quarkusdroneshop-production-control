@@ -1,0 +1,26 @@
+{
+  "type": "record",
+  "name": "InventoryRestock",
+  "namespace": "io.quarkusdroneshop.commands.inventoryrestock",
+  "fields": [
+    {
+      "name": "eventId",
+      "type": "string"
+    },
+    {
+      "name": "item",
+      "type": "string"
+    },
+    {
+      "name": "quantity",
+      "type": "int"
+    },
+    {
+      "name": "requestedAt",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

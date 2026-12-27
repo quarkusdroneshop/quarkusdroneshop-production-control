@@ -177,7 +177,7 @@ public class AdminResource {
             Map.entry("COLOR", "外装色"), Map.entry("FEE", "料金"));
 
     /** スタイルシートの中身が変わると URL も変わるようにする (ブラウザーは CSS を 1 日持ち続ける)。 */
-    private static final String CSS_VERSION = version("META-INF/resources/admin.css");
+    static final String CSS_VERSION = version("META-INF/resources/admin.css");
 
     private static String version(String resource) {
         try (InputStream in = Thread.currentThread().getContextClassLoader().getResourceAsStream(resource)) {
@@ -226,7 +226,7 @@ public class AdminResource {
     }
 
     /** 商品画像。機体は機種の絵、部品は部品の絵 (なければ区分の絵)。絵がなければ空。 */
-    private static String image(Part part) {
+    static String image(Part part) {
         List<String> names = "BASE".equals(part.category) ? List.of("base/" + part.partId)
                 : List.of("part/" + part.partId, "part/" + part.category);
         return names.stream()
@@ -345,7 +345,7 @@ public class AdminResource {
     }
 
     /** 他のサイトから送らせる操作 (CSRF) を拒否する。 */
-    private static void sameOrigin(String site) {
+    static void sameOrigin(String site) {
         if (site != null && !site.equals("same-origin") && !site.equals("none")) {
             throw new ForbiddenException();
         }

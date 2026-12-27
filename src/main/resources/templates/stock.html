@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>在庫と補充 | Quarkus Droneshop 生産管理</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate icon" href="/favicon.ico"><link rel="stylesheet" href="/admin.css?v={css}"></head>
+<body>
+<header><span class="brand"><img src="/favicon.svg" alt="" width="18" height="18">Quarkus Droneshop 生産管理</span>
+  <a href="/admin">部品と判断</a>
+  <a href="/admin/matrix">対応表と在庫</a>
+  <a href="/admin/stock" class="current">在庫と補充{#if !orders.isEmpty} <span class="badge">{orders.size}</span>{/if}</a></header>
+<main class="narrow">
+<h1>在庫と補充</h1>
+{#if sent}<p class="notice">受け付けました。在庫の数は、反映まで少し時間がかかります。</p>{/if}
+<section class="card">
+  <h2>補充の依頼 (承認待ち {orders.size} 件)</h2>
+  {#if orders.isEmpty}<p class="muted">ありません。</p>{#else}
+  <div class="scroll"><table>
+    <thead><tr><th>依頼日時</th><th>依頼元</th><th>品目</th><th class="num">今の残数</th><th>補充後の残数</th><th>メモ</th><th></th></tr></thead>
+    <tbody>{#for o in orders}
+    <tr><td class="muted">{o.time}</td><td>バックオフィス</td><td>{o.name}</td><td class="num">{o.quantity ?: '―'}</td>
+      <td><input class="n" form="o-{o.requestId}" name="quantity" type="number" min="0" max="99999" value="{o.requested}" aria-label="補充後の残数"></td>
+      <td class="muted">{o.note ?: ''}</td>
+      <td><form id="o-{o.requestId}" class="actions" method="post" action="/admin/restock-orders/{o.requestId}"><button name="decision" value="APPROVE">承認して補充</button> <button class="secondary" name="decision" value="REJECT">却下</button></form></td></tr>
+    {/for}</tbody>
+  </table></div>{/if}
+</section>
+<nav class="pills" aria-label="種類"><a {#if kind == 'part'}class="on" {/if}href="/admin/stock?kind=part&filter={filter}">パーツ</a><a {#if kind == 'item'}class="on" {/if}href="/admin/stock?kind=item&filter={filter}">機材</a></nav>
+<nav class="pills" aria-label="絞り込み"><a {#if filter == 'all'}class="on" {/if}href="/admin/stock?kind={kind}&filter=all">すべて</a><a {#if filter == 'short'}class="on" {/if}href="/admin/stock?kind={kind}&filter=short">在庫切れ・わずか</a></nav>
+<div class="stock-columns">
+<section class="card">
+  <form class="search" method="get" action="/admin/stock"><input type="hidden" name="kind" value="{kind}"><input type="hidden" name="filter" value="{filter}"><input type="search" name="q" value="{q}" placeholder="品名・部品IDで探す" aria-label="品名・部品IDで探す"><button class="secondary">探す</button></form>
+  <table class="stock">
+    <thead><tr><th>品目</th><th class="num">残数</th><th aria-label="残数の目安"></th><th>状態</th><th>補充の目安</th></tr></thead>
+    <tbody>{#for i in items}
+    <tr {#if i.id == current.id}class="selected"{/if}><td><a class="item" href="/admin/stock?kind={kind}&filter={filter}&q={q}&sel={i.id}">{#if i.image}<img src="{i.image}" alt="">{/if}<span>{i.name}</span></a></td><td class="num">{i.quantity ?: '―'}</td><td><progress class="{i.status}" max="100" value="{i.bar}"></progress></td><td><span class="state {i.status}">{i.label}</span></td><td class="muted">{#if i.restockSeconds}{i.restockSeconds}秒{#else}―{/if}</td></tr>
+    {/for}</tbody>
+  </table>
+  {#if items.isEmpty}<p class="muted">ありません。</p>{/if}
+</section>
+{#if current}
+<aside class="card">
+  {#if current.image}<div class="picture small"><img src="{current.image}" alt="{current.name} のイラスト"></div>{/if}
+  <p><span class="state {current.status}">{current.label}</span></p>
+  <div>{current.name}</div>
+  <div class="big">{current.quantity ?: '―'}</div>
+  <div class="muted">現在の残数</div>
+  <form class="detail" method="post" action="/admin/stock/{kind}/{current.id}">
+    <label>補充後の残数<input type="number" name="quantity" min="0" max="99999"></label>
+    {#if kind == 'part'}<label>補充にかかる秒数 (空欄は変更しない)<input type="number" name="restockSeconds" min="0" max="590" placeholder="{current.restockSeconds}"></label>{/if}
+    <button name="action" value="restock">補充する</button> <button class="secondary" name="action" value="empty">在庫切れにする</button>
+  </form>
+</aside>
+{/if}
+</div>
+</main>
+</body>
+</html>

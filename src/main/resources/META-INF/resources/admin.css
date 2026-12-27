@@ -67,3 +67,31 @@ tr.group th span{font-weight:400;font-size:12px}
 .groups a{color:var(--blue);text-decoration:none}
 .dialog.narrow{width:640px}
 .dialog thead th{position:static}
+/* 在庫と補充 */
+main.narrow{max-width:1280px;margin:0 auto}
+.badge{display:inline-block;background:var(--red);color:#fff;border-radius:30px;padding:0 8px;font-size:12px;line-height:20px}
+.notice{border-left:3px solid var(--green);background:var(--card);padding:10px 16px}
+.actions{display:flex;gap:8px}
+.pills{display:flex;gap:8px;margin-bottom:12px}
+.pills a{border:1px solid var(--line);border-radius:30px;padding:4px 16px;color:var(--text);text-decoration:none}
+.pills a.on{border-color:#fff;color:#fff;font-weight:700}
+.stock-columns{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+@media (max-width:900px){.stock-columns{grid-template-columns:minmax(0,1fr)}}
+.search{display:flex;gap:8px;margin-bottom:8px}
+.search input[type=search]{flex:1}
+.stock a.item{display:flex;gap:12px;align-items:center;color:inherit;text-decoration:none;font-weight:600}
+.stock a.item img{width:44px;height:44px;background:#f2f2f2;border-radius:6px}
+.stock tr.selected td{background:#25303d}
+progress{appearance:none;width:120px;height:8px;border:0;border-radius:4px;background:var(--line);overflow:hidden}
+progress::-webkit-progress-bar{background:var(--line)}
+progress::-webkit-progress-value{background:var(--green)}
+progress::-moz-progress-bar{background:var(--green)}
+progress.low::-webkit-progress-value{background:var(--amber)}
+progress.low::-moz-progress-bar{background:var(--amber)}
+.state{display:inline-block;border:1px solid var(--line);border-radius:30px;padding:0 10px;font-size:12px;white-space:nowrap}
+.state.ok{border-color:var(--green)}
+.state.low{color:var(--amber);border-color:var(--amber)}
+.state.out{color:#ff6b6b;border-color:var(--red)}
+.picture.small{height:170px}
+.big{font-size:44px;font-weight:700}
+.detail input[type=number]{display:block;width:100%;margin-top:4px}

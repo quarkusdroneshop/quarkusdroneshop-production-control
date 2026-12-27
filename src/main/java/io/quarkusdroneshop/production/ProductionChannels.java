@@ -57,6 +57,16 @@ public class ProductionChannels {
         engine.stock(map(record), Instant.now());
     }
 
+    @Inject
+    RestockService restocks;
+
+    @Incoming("restock-order")
+    @Blocking
+    public void restockOrder(GenericRecord record) {
+        restocks.receive(map(record));
+        relay.flush();
+    }
+
     @Scheduled(every = "1s", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     void tick() {
         engine.tick(Instant.now());

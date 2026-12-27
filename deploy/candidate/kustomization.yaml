@@ -42,3 +42,4 @@ patches:
             -Dmp.messaging.incoming.warehouse-stock.enabled=false
             -Dmp.messaging.incoming.parts-stock.enabled=false
             -Dmp.messaging.incoming.component-stock.enabled=false
+            -Dmp.messaging.incoming.restock-order.enabled=false
