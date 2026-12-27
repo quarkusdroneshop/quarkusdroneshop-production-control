@@ -22,7 +22,7 @@
     {/for}</tbody>
   </table></div>{/if}
 </section>
-<nav class="pills" aria-label="種類"><a {#if kind == 'part'}class="on" {/if}href="/admin/stock?kind=part&filter={filter}">パーツ</a><a {#if kind == 'item'}class="on" {/if}href="/admin/stock?kind=item&filter={filter}">機材</a></nav>
+<nav class="pills" aria-label="種類"><a {#if kind == 'item'}class="on" {/if}href="/admin/stock?kind=item&filter={filter}">機材</a><a {#if kind == 'part'}class="on" {/if}href="/admin/stock?kind=part&filter={filter}">パーツ</a></nav>
 <nav class="pills" aria-label="絞り込み"><a {#if filter == 'all'}class="on" {/if}href="/admin/stock?kind={kind}&filter=all">すべて</a><a {#if filter == 'short'}class="on" {/if}href="/admin/stock?kind={kind}&filter=short">在庫切れ・わずか</a></nav>
 <div class="stock-columns">
 <section class="card">
