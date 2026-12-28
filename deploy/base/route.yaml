@@ -2,6 +2,10 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: production-control
+  annotations:
+    # ルーターが付ける Cookie (Secure なし) を止める。HSTS ヘッダーをルーターに付けさせる (DAST の指摘への対応)
+    haproxy.router.openshift.io/disable_cookies: "true"
+    haproxy.router.openshift.io/hsts_header: max-age=31536000;includeSubDomains
 spec:
   to:
     kind: Service
