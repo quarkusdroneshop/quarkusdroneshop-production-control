@@ -307,6 +307,7 @@ public class ProductionTest {
         given().header("Sec-Fetch-Site", "cross-site").formParam("action", "empty")
                 .post("/admin/stock/part/BUZZER").then().statusCode(403);
         given().get("/admin/stock").then().statusCode(200).body(containsString("action=\"/admin/stock/item/"));
+        given().get("/admin/matrix").then().statusCode(200).body(containsString("/admin/stock?kind=part&filter=all&sel=BUZZER"));
         given().get("/admin/stock?kind=item").then().statusCode(200).body(containsString("在庫切れにする"));
         given().get("/admin/stock?filter=short&q=zzz").then().statusCode(200).body(containsString("ありません"));
     }
@@ -432,7 +433,7 @@ public class ProductionTest {
 
         given().get("/admin/matrix").then().statusCode(200)
                 .body(containsString("CAMERA_4K"))
-                .body(containsString(">42</td>"));
+                .body(containsString(">42</a></td>"));
     }
 
     @Test

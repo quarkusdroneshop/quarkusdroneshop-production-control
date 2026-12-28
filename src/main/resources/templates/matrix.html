@@ -31,7 +31,7 @@
   </thead>
   <tbody>
   {#for r in rows}
-    <tr><td><span class="tag">{r.category}</span></td><td>{r.name}<span class="id">{r.partId}</span></td><td class="num">{r.stock}</td>{#for mark in r.marks}<td class="mark {#if mark == '○'}ok{#else if mark == '△'}cond{#else if mark == '×'}ng{#else}std{/if}">{#if mark.startsWith('標準')}<a href="#std-{machines.get(mark_index).partId}" title="{machines.get(mark_index).item} の標準構成を表示">{mark}</a>{#else}{mark}{/if}</td>{/for}</tr>
+    <tr><td><span class="tag">{r.category}</span></td><td>{r.name}<span class="id">{r.partId}</span></td><td class="num"><a class="part" href="/admin/stock?kind=part&filter=all&sel={r.partId}" title="{r.name} を補充する">{r.stock}</a></td>{#for mark in r.marks}<td class="mark {#if mark == '○'}ok{#else if mark == '△'}cond{#else if mark == '×'}ng{#else}std{/if}">{#if mark.startsWith('標準')}<a href="#std-{machines.get(mark_index).partId}" title="{machines.get(mark_index).item} の標準構成を表示">{mark}</a>{#else}{mark}{/if}</td>{/for}</tr>
   {/for}
   </tbody>
 </table></div></section>
