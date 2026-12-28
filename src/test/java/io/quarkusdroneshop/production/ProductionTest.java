@@ -306,6 +306,7 @@ public class ProductionTest {
         given().formParam("action", "restock").post("/admin/stock/part/BUZZER").then().statusCode(400);
         given().header("Sec-Fetch-Site", "cross-site").formParam("action", "empty")
                 .post("/admin/stock/part/BUZZER").then().statusCode(403);
+        given().get("/admin/stock").then().statusCode(200).body(containsString("action=\"/admin/stock/item/"));
         given().get("/admin/stock?kind=item").then().statusCode(200).body(containsString("在庫切れにする"));
         given().get("/admin/stock?filter=short&q=zzz").then().statusCode(200).body(containsString("ありません"));
     }

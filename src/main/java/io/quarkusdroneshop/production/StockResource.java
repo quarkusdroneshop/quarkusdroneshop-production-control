@@ -68,7 +68,7 @@ public class StockResource {
     public String page(@QueryParam("kind") String kind, @QueryParam("filter") String filter,
                        @QueryParam("q") String query, @QueryParam("sel") String selected,
                        @QueryParam("sent") String sent) {
-        boolean machines = "item".equals(kind);
+        boolean machines = !"part".equals(kind);
         boolean shortOnly = "short".equals(filter);
         String q = query == null ? "" : query.strip();
         return QuarkusTransaction.requiringNew().call(() -> {
